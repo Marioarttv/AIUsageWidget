@@ -7,7 +7,8 @@ import UsageCore
 /// ID. Keys exist only there and in memory for a single request; they are never logged, cached or written elsewhere.
 enum CreditKeychain {
     static let service = (Bundle.main.bundleIdentifier ?? "com.mariomanzocco.aiusagewidget") + ".credits"
-    private static let lock = NSLock()
+    /// Serialises every read that switches the process-wide legacy Keychain prompt setting, Claude's included.
+    static let interactionLock = NSLock()
 
     @discardableResult
     static func save(_ key: String, account: String) -> Bool {
@@ -15,21 +16,18 @@ enum CreditKeychain {
         guard !trimmed.isEmpty else { return false }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
-        let update: [String: Any] = [kSecValueData as String: Data(trimmed.utf8)]
-        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = query
-            add[kSecValueData as String] = Data(trimmed.utf8)
-            add[kSecAttrLabel as String] = "AI Usage Widget credit account"
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            status = SecItemAdd(add as CFDictionary, nil)
-        }
-        return status == errSecSuccess
+        // Replaced rather than updated, so the new item's access list belongs to this build of the app.
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = Data(trimmed.utf8)
+        add[kSecAttrLabel as String] = "AI Usage Widget credit account"
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     /// Reads a key without ever showing a Keychain prompt; nil when missing or not allowed.
     static func read(account: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
+        interactionLock.lock(); defer { interactionLock.unlock() }
         var previous = DarwinBoolean(true)
         SecKeychainGetUserInteractionAllowed(&previous)
         SecKeychainSetUserInteractionAllowed(false)
@@ -70,6 +68,14 @@ enum CreditFetch {
     case failed(String)
 }
 
+/// Keys go only to the service's own host: no request follows a redirect.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Reads balances and plans from each service's own API, and nothing else.
 enum CreditFetcher {
     private static let session: URLSession = {
@@ -79,7 +85,7 @@ enum CreditFetcher {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
     static func fetch(_ service: CreditService, key: String) async -> CreditFetch {

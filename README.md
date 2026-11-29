@@ -33,12 +33,12 @@ AI coding subscriptions come with 5-hour and weekly limits. This widget keeps th
 - **What's really left:** once a weekly limit is used up, the shorter limits it covers show 0%, with the time it comes back.
 - **Notifications** when a 5-hour limit drops below 10% and when a limit has reset.
 - **Renewal dates** for each subscription, in a small calendar.
-- **Subscriptions & credits** (macOS): one window for every AI plan and prepaid balance, including ElevenLabs, Venice, Atlas Cloud and Claude API credits. It shows credits left, refills, plan ends, the next charge, expiring top-ups and free periods you have to cancel in time, with a *Coming up* timeline, and notifies you before credits are lost or money is charged. See [Subscriptions & credits](docs/MACOS.md#subscriptions--credits).
+- **Subscriptions & credits** (macOS): one window for every AI plan and prepaid balance, including ElevenLabs, Venice, Atlas Cloud and Claude API credits. It shows credits left, refills, plan ends, the next charge, expiring top-ups and free periods you have to cancel in time, with a *Coming up* calendar, and notifies you before credits are lost or money is charged. See [Subscriptions & credits](docs/MACOS.md#subscriptions--credits).
 - Sits on the desktop or stays on top. On macOS the menu bar shows one number per provider; on Windows a small strip next to the taskbar clock does.
 
 It uses the sign-ins of the tools you already have (Claude Code, the Codex CLI, the Antigravity CLI), starts no AI conversations, and sends nothing anywhere else. See [Privacy](#privacy).
 
-<div align="center"><img src="site/img/macos-subscriptions.png" alt="The Subscriptions & credits window with sample accounts: a Needs-you banner, credit totals, a Coming up timeline and one card per account" width="560" /><br><sub>Subscriptions & credits on macOS, with sample data</sub></div>
+<div align="center"><img src="site/img/macos-subscriptions.png" alt="The Subscriptions & credits window with sample accounts: a Needs-you banner, credit totals, a Coming up calendar and one card per account" width="560" /><br><sub>Subscriptions & credits on macOS, with sample data</sub></div>
 
 ## Install on macOS
 

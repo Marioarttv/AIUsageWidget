@@ -15,7 +15,7 @@ enum DemoRender {
         try write(panel(model), to: folder.appendingPathComponent("macos-panel.png"))
         let subscriptions = SubscriptionsModel(usage: model, demo: true)
         try write(capture(SubscriptionsView(model: subscriptions).background(Color(nsColor: .windowBackgroundColor)), width: 760,
-                          height: 1180, appearance: NSAppearance(named: .darkAqua)),
+                          height: 1560, appearance: NSAppearance(named: .darkAqua)),
                   to: folder.appendingPathComponent("macos-subscriptions.png"))
         for dark in [false, true] {
             try write(menuBar(StatusIcon.image(model.menuReadings), dark: dark),

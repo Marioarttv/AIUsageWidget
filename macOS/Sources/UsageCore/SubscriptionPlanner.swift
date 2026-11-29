@@ -34,9 +34,13 @@ public struct TimelineEvent: Codable, Equatable, Identifiable {
     /// What is lost then if unused, in `unit`.
     public var atRisk: Double?
     public var unit: String?
+    /// Comes from a date entered by hand rather than a service's reading, so it stays true when a reading fails.
+    public var manual = false
+    /// For a day entered by hand (a renewal date): its calendar day, so an alert keeps its id across time zones.
+    public var day: String?
 }
 
-/// A line on an account's card: "Monthly refill · 17 Dec, 23:02 · back to 121,027", with a countdown to `date`.
+/// A line on an account's card: "Monthly refill · 10 Jan, 09:00 · back to 100,000", with a countdown to `date`.
 public struct AccountFact: Equatable {
     public let label: String
     public let date: Date?
@@ -74,6 +78,8 @@ public struct AccountView {
     public var facts: [AccountFact] = []
     public var notes: [String] = []
     public var events: [TimelineEvent] = []
+    /// Periods drawn as bands on the calendar: an open-to-cancel free period.
+    public var spans: [TimelineSpan] = []
     /// The next time unused credits are lost, and how much.
     public var lossAt: Date?
     public var lossWhy: String?
@@ -151,7 +157,7 @@ public struct SubscriptionPlanner {
 
     // MARK: Formatting
 
-    /// A UTC day such as "2026-12-17": alert ids use it, so a timestamp that drifts by seconds, or a time-zone change,
+    /// A UTC day such as "2030-01-10": alert ids use it, so a timestamp that drifts by seconds, or a time-zone change,
     /// doesn't make a sent alert look new.
     public static func dayKey(_ date: Date) -> String {
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
@@ -160,7 +166,7 @@ public struct SubscriptionPlanner {
     }
 
     public func count(_ value: Double) -> String {
-        let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = value < 100 ? 2 : 0
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = value < 100 && value.rounded() != value ? 2 : 0
         f.locale = Locale(identifier: "en_US")
         return f.string(from: NSNumber(value: value)) ?? "\(value)"
     }
@@ -169,7 +175,7 @@ public struct SubscriptionPlanner {
         let symbol = code == "USD" ? "$" : code == "EUR" ? "€" : code == "GBP" ? "£" : code + " "
         return symbol + String(format: "%.2f", value)
     }
-    /// An amount in its unit: "$12.50", "12.50 DIEM", "32,536 credits".
+    /// An amount in its unit: "$12.50", "12.50 DIEM", "12,500 credits".
     public func amount(_ value: Double, unit: String) -> String {
         switch unit {
         case "USD": return money(value)
@@ -177,13 +183,13 @@ public struct SubscriptionPlanner {
         default: return count(value) + " " + unit
         }
     }
-    /// "Sat 17 Jan 2027".
+    /// "Thu 10 Jan 2030".
     public func longDay(_ date: Date) -> String {
         var style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()
         style.timeZone = calendar.timeZone
         return date.formatted(style)
     }
-    /// "17 Dec", with the year when it isn't this year.
+    /// "10 Jan", with the year when it isn't this year.
     public func shortDay(_ date: Date) -> String { UsageFormatting.day(date, now: now, calendar: calendar) }
 
     // MARK: Accounts
@@ -200,6 +206,11 @@ public struct SubscriptionPlanner {
         switch account.kind {
         case .refillPlan: refillPlan(&v, plan: plan)
         case .prepaid, .limitPlan: balancePlan(&v, plan: plan, reported: planReported)
+        }
+        if let window = account.cancelWindow {
+            let reading = snapshot?.error == nil ? snapshot : nil
+            cancelWindow(&v, window, cancelled: reading?.cancelAt, invoiceCents: reading?.invoiceCents,
+                         style: account.group == .retired ? .drained : v.style == .drained ? .student : v.style)
         }
         if account.group == .retired { v.style = .drained }
         if account.kind == .prepaid && v.left == nil && v.missing.isEmpty && v.error == nil && !account.service.readsKey {
@@ -279,7 +290,6 @@ public struct SubscriptionPlanner {
                 }
             }
         }
-        if let window = a.cancelWindow { cancelWindow(&v, window, cancelled: d.cancelAt, invoiceCents: d.invoiceCents, style: style) }
         if let change = d.pendingChange { v.facts.append(AccountFact(label: "Pending change", date: nil, detail: change)) }
         if let used = d.voiceSlotsUsed, let limit = d.voiceSlotLimit {
             v.facts.append(AccountFact(label: "Voice slots", date: nil, detail: "\(used) of \(limit) used"))
@@ -302,9 +312,13 @@ public struct SubscriptionPlanner {
         v.facts.append(AccountFact(label: "Cancel window", date: now < w.opens ? w.opens : w.freeUntil,
                                    detail: "\(shortDay(w.opens)) until before \(longDay(w.freeUntil))"))
         v.facts.append(AccountFact(label: "If not cancelled", date: nil, detail: "\(w.costAfter) from \(longDay(w.freeUntil))"))
-        v.events.append(event(a, .cancelWindowOpens, w.opens, "\(a.label): last free month starts · cancel it from now on", style))
-        v.events.append(event(a, .freePeriodEnds, w.freeUntil, "\(a.label) free period ends · \(w.costAfter) from here unless cancelled",
-                              .ending))
+        var opens = event(a, .cancelWindowOpens, w.opens, "\(a.label): last free month starts · cancel it from now on", style)
+        var ends = event(a, .freePeriodEnds, w.freeUntil, "\(a.label) free period ends · \(w.costAfter) from here unless cancelled",
+                         .ending)
+        opens.manual = true; ends.manual = true
+        v.events += [opens, ends]
+        v.spans.append(TimelineSpan(id: "\(a.id):cancel-window", accountID: a.id, account: a.label, kind: .cancelWindow,
+                                    start: w.opens, end: w.freeUntil, title: "\(a.label): cancel window"))
         if inWindow { v.cancelNow = w.freeUntil }
         if inWindow {
             v.notes.append("Cancel now. The last free month has started. Cancelling keeps it free until \(longDay(w.freeUntil)) "
@@ -329,6 +343,7 @@ public struct SubscriptionPlanner {
             v.balanceAsOf = a.balanceAsOf
         }
         v.balances = balances
+        if a.kind == .prepaid { v.unit = a.currency }
         if let first = balances.first {
             let money = balances.filter(\.isMoney)
             v.left = money.isEmpty ? first.amount : money.map(\.amount).reduce(0, +)
@@ -350,11 +365,12 @@ public struct SubscriptionPlanner {
         // what the balance holds beyond the top-ups that expire later.
         let balance = v.balances.filter(\.isMoney).map(\.amount).nilIfEmpty?.sum
         for topUp in a.topUps.sorted(by: { $0.expires < $1.expires }) {
-            let later = a.topUps.filter { $0.expires > topUp.expires }.map(\.amount).reduce(0, +)
-            let atRisk = balance.map { min(topUp.amount, max(0, $0 - later)) } ?? topUp.amount
+            // An expired top-up is gone: only those still valid share the balance.
+            let later = a.topUps.filter { $0.expires > topUp.expires && $0.expires > now }.map(\.amount).reduce(0, +)
+            let atRisk = topUp.expires <= now ? 0 : balance.map { min(topUp.amount, max(0, $0 - later)) } ?? topUp.amount
             let what = "\(money(topUp.amount, a.currency)) top-up of \(shortDay(topUp.purchased))"
             v.facts.append(AccountFact(label: topUp.expires <= now ? "Top-up expired" : "Top-up expires", date: topUp.expires,
-                                       detail: what + (atRisk > 0 ? " · \(balance == nil ? "up to " : "")\(money(atRisk, a.currency)) unused" : " · used up")))
+                                       detail: what + (topUp.expires <= now ? "" : atRisk > 0 ? " · \(balance == nil ? "up to " : "")\(money(atRisk, a.currency)) unused" : " · used up")))
             guard atRisk > 0 else { continue }
             v.events.append(event(a, .creditsExpire, topUp.expires, "\(a.label): \(what) expires · "
                                   + "\(balance == nil ? "up to " : "")\(money(atRisk, a.currency)) unused", .ending,
@@ -383,23 +399,42 @@ public struct SubscriptionPlanner {
 
     private func planDate(_ v: inout AccountView, _ plan: ManualPlanDate, reported: Bool, style: PlanStyle) {
         let a = v.account
-        let next = plan.upcoming(now: now, calendar: calendar)
         let price = a.price.map { money($0, a.currency) }
+        // A date reported by ChatGPT is when the paid period ends; it isn't rolled forward like one entered by hand.
+        if reported {
+            if plan.date <= now {
+                v.facts.append(AccountFact(label: "Paid until", date: plan.date, detail: "no renewal recorded yet"))
+            } else {
+                v.facts.append(AccountFact(label: "Renews or ends", date: plan.date, detail: price ?? "as ChatGPT reports"))
+                var e = event(a, .renewal, plan.date, "\(a.label) renews or ends" + (price.map { " · \($0)" } ?? ""), style)
+                e.charge = a.price; e.currency = a.currency; e.manual = true
+                v.events.append(e)
+            }
+            return
+        }
+        let next = plan.upcoming(now: now, calendar: calendar)
         switch plan.cycle {
         case .ends:
             let ended = next < calendar.startOfDay(for: now)
             v.ended = v.ended || ended
             v.facts.append(AccountFact(label: ended ? "Ended" : "Plan ends", date: next, detail: "no renewal"))
-            v.events.append(event(a, .planEnds, next, "\(a.label) ends · no renewal", .ending, atRisk: v.left, unit: v.unit))
+            var e = event(a, .planEnds, next, "\(a.label) ends · no renewal", .ending, atRisk: v.left, unit: v.unit)
+            e.manual = true; e.day = localDay(next)
+            v.events.append(e)
             if !ended, v.style != .prepaid { v.style = .ending }
         case .monthly, .yearly:
-            let label = reported ? "Renews or ends" : plan.cycle == .yearly ? "Yearly renewal" : "Renews"
-            v.facts.append(AccountFact(label: label, date: next, detail: price ?? (reported ? "as ChatGPT reports" : plan.cycle.rawValue)))
-            var e = event(a, .renewal, next, "\(a.label) " + (reported ? "renews or ends" : "renews") + (price.map { " · \($0)" } ?? ""),
-                          style)
+            v.facts.append(AccountFact(label: plan.cycle == .yearly ? "Yearly renewal" : "Renews", date: next,
+                                       detail: price ?? plan.cycle.rawValue))
+            var e = event(a, .renewal, next, "\(a.label) renews" + (price.map { " · \($0)" } ?? ""), style)
             e.charge = a.price; e.currency = a.currency
+            e.manual = true; e.day = localDay(next)
             v.events.append(e)
         }
+    }
+
+    private func localDay(_ date: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 
     private func event(_ a: CreditAccount, _ kind: TimelineEvent.Kind, _ date: Date, _ title: String, _ style: PlanStyle,
@@ -415,6 +450,9 @@ public struct SubscriptionPlanner {
     public func timeline(_ views: [AccountView]) -> [TimelineEvent] {
         views.flatMap(\.events).filter { $0.date > now.addingTimeInterval(-2 * 86400) }.sorted { $0.date < $1.date }
     }
+
+    /// Every band for the calendar.
+    public func spans(_ views: [AccountView]) -> [TimelineSpan] { views.flatMap(\.spans).sorted { $0.start < $1.start } }
 
     /// Totals: refill-plan credits usable now, the next two "spend by" dates, the next refills, and prepaid money.
     public func tiles(_ views: [AccountView]) -> [CreditTile] {
@@ -442,6 +480,26 @@ public struct SubscriptionPlanner {
         return tiles
     }
 
+    /// A day entered by hand lasts until its end: a renewal "today" hasn't passed at 9:00.
+    private func end(of e: TimelineEvent) -> Date {
+        e.day == nil ? e.date : calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: e.date)) ?? e.date
+    }
+
+    /// Every upcoming loss: the refill or plan end, and each day credits or top-ups expire (amounts on one day added up),
+    /// so a small expiring top-up never hides a larger one after it.
+    func losses(_ v: AccountView) -> [(Date, Double?, String?)] {
+        var result: [(Date, Double?, String?)] = []
+        if let loss = v.lossAt, loss > now, v.lossWhy == "refills" || v.lossWhy == "ends" { result.append((loss, v.lossAmount ?? v.left, v.lossWhy)) }
+        let expiring = Dictionary(grouping: v.events.filter { $0.kind == .creditsExpire && $0.date > now && ($0.atRisk ?? 0) > 0 }) {
+            Self.dayKey($0.date)
+        }
+        for (_, group) in expiring.sorted(by: { $0.key < $1.key }) {
+            let total = group.compactMap(\.atRisk).reduce(0, +)
+            result.append((group.map(\.date).min()!, min(total, v.left ?? total), "expire"))
+        }
+        return result.sorted { $0.0 < $1.0 }
+    }
+
     /// Whether an amount about to be lost is worth a warning.
     private func meaningful(_ v: AccountView, _ amount: Double?, settings: CreditAlertSettings) -> Bool {
         guard let amount, amount > 0 else { return false }
@@ -460,15 +518,12 @@ public struct SubscriptionPlanner {
                 items.append(NeedsYou(accountID: a.id, reason: .cancelNow, text: "Cancel \(a.label) before \(longDay(until)) "
                                       + "(free period ends; \(a.cancelWindow?.costAfter ?? "charges") after)"))
             }
-            if let loss = v.lossAt, loss > now, loss.timeIntervalSince(now) <= 2 * 86400 {
-                let lost = v.lossAmount ?? v.left
-                if meaningful(v, lost, settings: settings) {
-                    items.append(NeedsYou(accountID: a.id, reason: .losing, text: "\(amount(lost!, unit: v.unit)) on \(a.label) "
-                                          + "\(v.lossWhy == "refills" ? "are lost at the refill" : "will be lost") \(relative(loss))"))
-                }
+            if let (loss, lost, why) = losses(v).first(where: { $0.0.timeIntervalSince(now) <= 2 * 86400 && meaningful(v, $0.1, settings: settings) }) {
+                items.append(NeedsYou(accountID: a.id, reason: .losing, text: "\(amount(lost!, unit: v.unit)) on \(a.label) "
+                                      + "\(why == "refills" ? "are lost at the refill" : "will be lost") \(relative(loss))"))
             }
             if let charge = v.events.first(where: { ($0.kind == .renewal || $0.kind == .charge) && ($0.charge ?? 0) > 0
-                && $0.date > now && $0.date.timeIntervalSince(now) <= 3 * 86400 }) {
+                && end(of: $0) > now && $0.date.timeIntervalSince(now) <= 3 * 86400 }) {
                 items.append(NeedsYou(accountID: a.id, reason: .charge,
                                       text: "\(a.label) charges \(money(charge.charge!, charge.currency ?? "USD")) \(relative(charge.date))"))
             }
@@ -500,30 +555,35 @@ public struct SubscriptionPlanner {
     public func alerts(_ views: [AccountView], settings: CreditAlertSettings) -> [CreditAlert] {
         var alerts: [CreditAlert] = []
         let day: TimeInterval = 86400
-        for v in views where v.account.group != .retired && v.error == nil {
+        for v in views where v.account.group != .retired {
             let a = v.account
+            let readable = v.error == nil
             // Amounts need a recent successful reading, or a balance entered by hand; dates entered by hand always count.
-            let fresh = v.snapshot.map { now.timeIntervalSince($0.updatedAt) < 6 * 3600 } ?? (v.balanceAsOf != nil || !a.topUps.isEmpty)
+            let fresh = v.snapshot.map { now.timeIntervalSince($0.updatedAt) < 6 * 3600 }
+                ?? (!a.service.readsKey && (a.manualBalance != nil || !a.topUps.isEmpty || a.balanceExpires != nil))
             // Credits that will be lost: at 7, 2 and 1 days before, only the tightest stage reached.
-            if settings.lossAlerts, fresh, let loss = v.lossAt, loss > now {
-                let lost = v.lossAmount ?? v.left
+            if settings.lossAlerts, readable, fresh {
+              for (loss, lost, lossWhy) in losses(v) {
                 let stages = [7, 2, 1].filter { loss.timeIntervalSince(now) <= Double($0) * day }
                 if let stage = stages.last, meaningful(v, lost, settings: settings) {
                     let base = "\(a.id):loss:\(Self.dayKey(loss)):"
-                    let why = v.lossWhy == "refills" ? "is reset at the refill" : v.lossWhy == "ends" ? "is lost when the plan ends"
+                    let why = lossWhy == "refills" ? "is reset at the refill" : lossWhy == "ends" ? "is lost when the plan ends"
                         : "expires"
                     alerts.append(CreditAlert(id: base + "\(stage)d", accountID: a.id,
                                               title: "\(a.label): use \(amount(lost!, unit: v.unit)) \(relative(loss))",
                                               body: "What's left \(why) on \(longDay(loss)).",
                                               covers: stages.dropLast().map { base + "\($0)d" }, keepUntil: loss.addingTimeInterval(2 * day)))
                 }
+              }
             }
-            for e in v.events where e.date > now {
+            for e in v.events where end(of: e) > now {
                 let until = e.date.timeIntervalSince(now)
                 switch e.kind {
                 case .renewal, .charge:
-                    guard settings.chargeAlerts, let charge = e.charge, charge > 0, until <= 3 * day else { continue }
-                    alerts.append(CreditAlert(id: "\(a.id):charge:\(Self.dayKey(e.date))", accountID: a.id,
+                    // A charge read from a service needs a recent reading; one entered by hand always counts.
+                    guard settings.chargeAlerts, e.manual || (readable && fresh), let charge = e.charge, charge > 0,
+                          until <= 3 * day else { continue }
+                    alerts.append(CreditAlert(id: "\(a.id):charge:\(e.day ?? Self.dayKey(e.date))", accountID: a.id,
                                               title: "\(a.label) charges \(money(charge, e.currency ?? "USD")) \(relative(e.date))",
                                               body: "\(e.title), on \(longDay(e.date)). Cancel before then if you don't want it.",
                                               keepUntil: e.date.addingTimeInterval(2 * day)))
@@ -543,7 +603,7 @@ public struct SubscriptionPlanner {
                                               + "otherwise it costs \(w.costAfter).",
                                           keepUntil: until.addingTimeInterval(2 * day)))
             }
-            if settings.lowBalanceAlerts, fresh, v.lowBalance, let left = v.left, let threshold = a.lowBalance {
+            if settings.lowBalanceAlerts, readable, fresh, v.lowBalance, let left = v.left, let threshold = a.lowBalance {
                 alerts.append(CreditAlert(id: "\(a.id):low", accountID: a.id, title: "\(a.label) balance is low",
                                           body: "\(amount(left, unit: v.unit)) left, below your \(money(threshold, a.currency)) warning.",
                                           condition: true, keepUntil: now.addingTimeInterval(60 * day)))

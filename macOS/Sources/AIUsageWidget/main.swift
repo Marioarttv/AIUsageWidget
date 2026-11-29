@@ -54,8 +54,14 @@ if arguments.contains("--check") {
     } catch { FileHandle.standardError.write(Data("import failed: \(error)\n".utf8)); exit(1) }
 } else if let index = arguments.firstIndex(of: "--set-credit-key"), let account = arguments.dropFirst(index + 1).first {
     // Reads an API key from standard input into the account's Keychain item, so the app itself owns the item.
-    let key = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    guard CreditKeychain.save(key, account: account) else { FileHandle.standardError.write(Data("no key saved\n".utf8)); exit(1) }
+    // Only from a pipe or file (never typed, where it would echo), for an existing account that uses a key; first line only.
+    func fail(_ text: String) -> Never { FileHandle.standardError.write(Data((text + "\n").utf8)); exit(1) }
+    if isatty(STDIN_FILENO) != 0 { fail("pipe the key in, e.g. --set-credit-key <id> < keyfile") }
+    guard SubscriptionsModel.listAccounts().contains(where: { ($0["id"] as? String) == account && ($0["readsKey"] as? Bool) == true })
+    else { fail("no account \(account) that uses an API key (see --list-credit-accounts)") }
+    let input = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let key = input.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    guard !key.contains(" "), !key.contains("="), CreditKeychain.save(key, account: account) else { fail("no key saved") }
     print("Key saved for \(account)")
     exit(0)
 } else if let index = arguments.firstIndex(of: "--render-demo") {

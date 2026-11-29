@@ -55,19 +55,20 @@ Click the card icon in the panel header (or **⋯ → Subscriptions & Credits…
 - **Accounts.** Claude, each tracked ChatGPT sign-in and Antigravity appear by themselves; their renewal dates are the same ones as on the usage cards, so editing either changes both. A ChatGPT account follows its sign-in's account ID, so another login in the same Codex folder never inherits its dates or credits. Use **Add** for ElevenLabs, Venice, Atlas Cloud, Claude API credits or any other prepaid balance. Each account has a group (*In use*, *Not in the payer order*, *Drained or out of use*) and an optional payer order (“pays 1st”).
 - **What is read live.** ChatGPT sign-ins: prepaid Codex credits, from the same `account/rateLimits/read` reading as the limits. ElevenLabs (`GET /v1/user/subscription`, plus `GET /v1/user` to recognise two keys of the same account): credits used and left, monthly refill, yearly or monthly billing, a scheduled cancellation, the next invoice and its discount, voice slots. Venice (`GET /api/v1/api_keys/rate_limits`, which works with an inference key): USD, DIEM and bundled-credit balances and the API tier. Atlas Cloud (`GET /public/v1/balance`, a model API key that starts with `apikey-` and has balance read permission; management keys are refused): available, frozen and bonus balance.
 - **Entered by hand.** Renewal or end dates with a price, free periods with a cancel window (“cancel from … until before …, then $22 / month”), a balance with its “as of” day, a date when the whole balance expires, and prepaid top-ups that each expire on their own date (one year by default, as for Atlas Cloud and Claude API credit). For top-ups the view assumes the oldest credit is used first, so a top-up that expires loses only what the balance holds beyond the top-ups that expire later. Venice doesn't document whether unused bundled credits carry over, so they aren't counted as lost.
-- **The view.** A *Needs you* banner (a cancel window that is open, credits lost within 2 days, a charge within 3 days, a key that fails, a low balance, or a date, balance or key still to enter), totals (credits usable now, the next two “spend by” dates, the next refills, prepaid money), a *Coming up* timeline, and one card per account with refresh, billing page and edit buttons. A dot on the menu-bar item and the panel's card icon shows that something needs you.
+- **The view.** A *Needs you* banner (a cancel window that is open, credits lost within 2 days, a charge within 3 days, a key that fails, a low balance, or a date, balance or key still to enter), totals (credits usable now, the next two “spend by” dates, the next refills, prepaid money), a *Coming up* calendar, and one card per account with refresh, billing page and edit buttons. A dot on the menu-bar item and the panel's card icon shows that something needs you.
+- **Coming up** is a month calendar: weeks start on your locale's first weekday, today is highlighted and past days are dimmed. Each event sits on its local day as a small chip coloured by kind (refill, plan end or credits lost, renewal or charge, credits expire, cancel window opens, free period ends), up to three per day and then “+N”; events within 7 days have an orange outline. A free period's cancel window is drawn as a band across the days it covers, so you can see when cancelling is safe. Use the arrows or **Today** to move between months. Click a day to list its events below the grid (account, what happens, amount, time); with no day selected, the next five events are listed.
 - **Keys** are pasted in the account editor and saved straight to the login Keychain, one generic-password item per account under the service `com.mariomanzocco.aiusagewidget.credits`; the editor never shows them again. **Add → Import ElevenLabs Keys from .env Files…** reads `ELEVENLABS_API_KEY`-style lines (also `XI_API_KEY` and numbered variants) from the files you choose; a key that belongs to an account already listed fills in its missing key instead of adding it twice. Keys are read from the Keychain without any prompt, only for a refresh, and never logged, cached or written to a file.
 - **Refresh.** Keyed accounts are read on the widget's normal refresh loop, at most every 30 minutes each; **Refresh all** and each card's refresh button read now. A network problem keeps the last reading; a rejected key is shown on the card.
 
 **Notifications** (choose them under **Notifications** in the window; each is sent once):
 
-- Credits that will be lost (a refill, a plan end, an expiring balance or top-up): 7 days, 2 days and 1 day before, only when at least 5% of the plan (adjustable) or $1 is left. A first sighting inside a later stage sends only that stage.
+- Credits that will be lost (a refill, a plan end, an expiring balance or top-up): 7 days, 2 days and 1 day before, only when at least 5% of the plan (adjustable) or $1 is left. Each expiry day is checked on its own, so a small expiring top-up never hides a larger one. A first sighting inside a later stage sends only that stage.
 - A charge: 3 days before, with the amount.
-- A free period: when its cancel window opens, and a last warning 3 days before it ends.
+- A free period: when its cancel window opens, and a last warning 3 days before it ends. This works on any account and also while its key fails, since the dates are your own.
 - A prepaid balance below the warning amount set on the account; it warns again only after the balance has recovered above 110% of it.
 - Optional, off by default: a refill that happened, and a morning summary from 8:00.
 
-Retired accounts, failed readings and readings older than six hours never warn about amounts. Alert history is kept in `credits.json`.
+Retired accounts, failed readings and readings older than six hours never warn about amounts or charges read from a service; dates you entered still warn. A renewal date you entered counts until the end of that day. Alert history is kept in `credits.json`.
 
 ### subscriptions.json
 
@@ -109,12 +110,12 @@ For scripted setups, with the widget quit:
 ```sh
 APP="$HOME/Applications/AI Usage Widget.app/Contents/MacOS/AIUsageWidget"
 "$APP" --import-credit-accounts accounts.json   # adds or replaces accounts by id (a JSON array of accounts, dates ISO 8601)
-"$APP" --set-credit-key <account-id> < keyfile  # reads the key from standard input into the account's Keychain item
-"$APP" --list-credit-accounts                   # ids, services, labels and whether a key is stored; never a key
+"$APP" --set-credit-key <account-id> < keyfile  # the first line of standard input (a pipe or file, never typed) becomes the key
+"$APP" --list-credit-accounts                   # ids, services, labels, whether the service uses a key and whether one is stored
 "$APP" --subscriptions                          # opens the window of the running widget
 ```
 
-`--set-credit-key` stores the key through the app itself, so the app reads it later without a Keychain prompt.
+`--set-credit-key` only accepts an existing account whose service uses a key, and stores the key through the app itself (replacing any older item), so the app reads it later without a Keychain prompt. An import that changes an account's service removes its stored key. Requests never follow redirects, so a key only ever reaches its service's own host.
 
 ## Notifications
 

@@ -121,12 +121,12 @@ final class SubscriptionsTests: XCTestCase {
     }
     func testAnnualPlanRenewsAtTheInvoiceAndLosesAtTheMonthlyRefill() throws {
         let renewing = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(
-            reset: unix(days: 20), billing: "annual_period", invoiceAt: unix(days: 300), cents: 26_180)))
+            reset: unix(days: 20), billing: "annual_period", invoiceAt: unix(days: 300), cents: 24_000)))
         XCTAssertEqual(renewing.style, .yearly)
         let renewal = try XCTUnwrap(renewing.events.first { $0.kind == .renewal })
-        XCTAssertEqual(renewal.date, at(days: 300)); XCTAssertEqual(renewal.charge, 261.80)
+        XCTAssertEqual(renewal.date, at(days: 300)); XCTAssertEqual(renewal.charge, 240.00)
         XCTAssertEqual(renewing.lossAt, at(days: 20)); XCTAssertEqual(renewing.lossWhy, "refills")
-        XCTAssertTrue(renewing.notes.contains { $0.contains("for $261.80 unless you cancel") })
+        XCTAssertTrue(renewing.notes.contains { $0.contains("for $240.00 unless you cancel") })
         let off = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(
             reset: unix(days: 20), billing: "annual_period", cancelAt: unix(days: 300), invoiceAt: unix(days: 300))))
         XCTAssertEqual(off.style, .yearly)
@@ -251,10 +251,10 @@ final class SubscriptionsTests: XCTestCase {
     }
     func testChargeAndCancelAlerts() throws {
         let charging = try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 20), billing: "annual_period",
-                                                             invoiceAt: unix(days: 2.5), cents: 26_180))
+                                                             invoiceAt: unix(days: 2.5), cents: 24_000))
         let alerts = planner.alerts([planner.view(eleven(), snapshot: charging)], settings: CreditAlertSettings())
         XCTAssertEqual(alerts.map(\.id), ["account:charge:\(SubscriptionPlanner.dayKey(at(days: 2.5)))"])
-        XCTAssertTrue(alerts[0].title.contains("$261.80"))
+        XCTAssertTrue(alerts[0].title.contains("$240.00"))
         let far = try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 20), billing: "annual_period", invoiceAt: unix(days: 4), cents: 100))
         XCTAssertTrue(planner.alerts([planner.view(eleven(), snapshot: far)], settings: CreditAlertSettings()).isEmpty)
 
@@ -333,6 +333,62 @@ final class SubscriptionsTests: XCTestCase {
         ELEVENLABS_API_KEY=sk_one
         """
         XCTAssertEqual(EnvFile.values(in: text, matching: EnvFile.isElevenLabsKey), ["sk_one", "sk_two", "sk_three"])
+    }
+    func testCancelWindowWorksOnAnyAccountAndWithoutAReading() {
+        var claude = CreditAccount(id: "cl", service: .claude, label: "Claude")
+        claude.cancelWindow = CancelWindow(opens: at(days: -1), freeUntil: at(days: 2), costAfter: "$20 / month")
+        let v = planner.view(claude, snapshot: nil)
+        XCTAssertEqual(v.cancelNow, at(days: 2))
+        XCTAssertEqual(v.spans.map(\.start), [at(days: -1)])
+        XCTAssertEqual(Set(planner.alerts([v], settings: CreditAlertSettings()).map(\.id)),
+                       ["cl:cancel-open:\(SubscriptionPlanner.dayKey(at(days: -1)))", "cl:free-ends:\(SubscriptionPlanner.dayKey(at(days: 2)))"])
+        // A student plan whose key fails still warns about its free period.
+        var student = eleven("Student")
+        student.cancelWindow = claude.cancelWindow
+        let broken = planner.view(student, snapshot: CreditSnapshot(updatedAt: now, error: "Key rejected (401)"), hasKey: true)
+        XCTAssertEqual(planner.alerts([broken], settings: CreditAlertSettings()).count, 2)
+        // A charge read from an old reading doesn't warn; one entered by hand does.
+        let old = try? snapshot(CreditFixtures.elevenLabs(reset: unix(days: 20), billing: "annual_period", invoiceAt: unix(days: 2), cents: 500),
+                                at: at(days: -1))
+        XCTAssertTrue(planner.alerts([planner.view(eleven(), snapshot: old)], settings: CreditAlertSettings()).isEmpty)
+        var manual = CreditAccount(id: "m", service: .venice, label: "Venice"); manual.price = 18
+        let plan = ManualPlanDate(date: utc.startOfDay(for: at(days: 2)), cycle: .monthly)
+        let charges = planner.alerts([planner.view(manual, snapshot: nil, plan: plan, hasKey: true)], settings: CreditAlertSettings())
+        XCTAssertEqual(charges.map(\.id), ["m:charge:2030-01-12"], "keyed by the entered day, whatever the time zone")
+    }
+    func testExpiredTopUpsAreGone() {
+        var a = CreditAccount(id: "api", service: .claudeAPI, label: "API")
+        a.topUps = [TopUp(id: "old", amount: 20, purchased: at(days: -400), expires: at(days: -35)),
+                    TopUp(id: "new", amount: 25, purchased: at(days: -10), expires: at(days: 355))]
+        a.manualBalance = 30
+        let v = planner.view(a, snapshot: nil)
+        XCTAssertEqual(v.events.compactMap(\.atRisk), [25], "the expired top-up neither loses money nor shields the new one")
+        XCTAssertFalse(v.facts.contains { $0.detail.contains("$20.00 unused") })
+    }
+    func testSmallTopUpDoesNotHideALargerOne() {
+        var a = CreditAccount(id: "p", service: .claudeAPI, label: "API")
+        a.topUps = [TopUp(id: "small", amount: 0.5, purchased: at(days: -360), expires: at(days: 0.5)),
+                    TopUp(id: "big", amount: 50, purchased: at(days: -359), expires: at(days: 1.5))]
+        a.manualBalance = 60
+        let ids = planner.alerts([planner.view(a, snapshot: nil)], settings: CreditAlertSettings()).map(\.id)
+        XCTAssertEqual(ids, ["p:loss:\(SubscriptionPlanner.dayKey(at(days: 1.5))):2d"])
+        // With no balance known, a prepaid account still counts in money.
+        a.manualBalance = nil
+        XCTAssertEqual(planner.view(a, snapshot: nil).unit, "USD")
+    }
+    func testReportedDateIsNotRolledForwardAndARenewalDayLastsAllDay() {
+        let account = CreditAccount(id: "c", service: .codex, label: "ChatGPT")
+        let lapsed = planner.view(account, snapshot: nil, plan: ManualPlanDate(date: at(days: -3), cycle: .monthly), planReported: true)
+        XCTAssertEqual(lapsed.facts.first?.label, "Paid until")
+        XCTAssertTrue(lapsed.events.isEmpty)
+        let ahead = at(days: 4).addingTimeInterval(3600)
+        XCTAssertEqual(planner.view(account, snapshot: nil, plan: ManualPlanDate(date: ahead, cycle: .monthly), planReported: true)
+            .events.first?.date, ahead, "keeps the reported time")
+        // Today's renewal at noon: still due today, so its charge warning isn't lost.
+        var paid = CreditAccount(id: "v", service: .venice, label: "Venice"); paid.price = 18
+        let today = planner.view(paid, snapshot: nil, plan: ManualPlanDate(date: utc.startOfDay(for: now), cycle: .monthly), hasKey: true)
+        XCTAssertEqual(planner.alerts([today], settings: CreditAlertSettings()).map(\.id), ["v:charge:2030-01-10"])
+        XCTAssertEqual(planner.needsYou([today]).map(\.reason), [.charge])
     }
     func testDayKeyIsUTC() {
         XCTAssertEqual(SubscriptionPlanner.dayKey(Date(timeIntervalSince1970: 1_894_320_000 - 1)), "2030-01-10")

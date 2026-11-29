@@ -337,6 +337,8 @@ private enum ClaudeCredentials {
         if configured == nil, data == nil {
             // Claude uses the legacy login Keychain. LAContext alone does not suppress its ACL
             // prompts, so bracket this one serialized read with the legacy interaction control.
+            CreditKeychain.interactionLock.lock()
+            defer { CreditKeychain.interactionLock.unlock() }
             var previousInteraction = DarwinBoolean(true)
             SecKeychainGetUserInteractionAllowed(&previousInteraction)
             SecKeychainSetUserInteractionAllowed(allowUI)

@@ -41,6 +41,7 @@ enum CreditFormat {
     /// "in 3 days, 4 h", "in 5 months", "in 2 h 10 min", "passed".
     static func countdown(_ date: Date, now: Date) -> String {
         let ms = date.timeIntervalSince(now)
+        if dateOnly(date), Calendar.current.isDate(date, inSameDayAs: now) { return "today" }
         guard ms > 0 else { return "passed" }
         let d = Int(ms / 86400), h = Int(ms.truncatingRemainder(dividingBy: 86400) / 3600), m = Int(ms.truncatingRemainder(dividingBy: 3600) / 60)
         if d >= 60 { return "in \(Int((Double(d) / 30.44).rounded())) months" }
@@ -53,7 +54,6 @@ enum CreditFormat {
 struct SubscriptionsView: View {
     @ObservedObject var model: SubscriptionsModel
     @State private var editing: CreditAccount?
-    @State private var showAllEvents = false
     var body: some View {
         let views = model.views
         let planner = model.planner
@@ -82,7 +82,7 @@ struct SubscriptionsView: View {
                         }
                     }
                 }
-                if !events.isEmpty { timeline(events) }
+                CalendarSection(events: events, spans: planner.spans(views), now: model.now)
                 ForEach([AccountGroup.active, .spare, .retired], id: \.self) { group in
                     let members = views.filter { $0.account.group == group }
                     if !members.isEmpty {
@@ -156,38 +156,199 @@ struct SubscriptionsView: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.orange.opacity(0.35)))
     }
 
-    private func timeline(_ events: [TimelineEvent]) -> some View {
-        let now = model.now
-        let shown = showAllEvents ? events : Array(events.prefix(10))
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Coming up").font(.headline).padding(.bottom, 6)
-            ForEach(shown) { e in
-                let seconds = e.date.timeIntervalSince(now)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(CreditFormat.day(e.date)).font(.callout.weight(.medium))
-                        if !CreditFormat.dateOnly(e.date) {
-                            Text(e.date.formatted(.dateTime.hour().minute())).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.frame(width: 120, alignment: .leading)
-                    Circle().fill(e.style.color).frame(width: 9, height: 9)
-                    Text(e.title).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Text(CreditFormat.countdown(e.date, now: now)).font(.caption.weight(seconds > 0 && seconds < 7 * 86400 ? .semibold : .regular))
-                        .foregroundStyle(seconds > 0 && seconds < 7 * 86400 ? Color.orange : Color.secondary)
-                }.padding(.vertical, 5).opacity(seconds <= 0 ? 0.5 : 1)
-                Divider()
-            }
-            if events.count > 10 {
-                Button(showAllEvents ? "Show fewer" : "Show all \(events.count)") { showAllEvents.toggle() }
-                    .buttonStyle(.link).padding(.top, 6)
-            }
-            HStack(spacing: 14) {
-                ForEach([PlanStyle.yearly, .student, .monthly, .ending, .prepaid], id: \.self) { style in
-                    HStack(spacing: 4) { Circle().fill(style.color).frame(width: 7, height: 7); Text(style.title) }
+}
+
+extension TimelineEvent.Kind {
+    /// One colour per kind of event on the calendar.
+    var color: Color {
+        switch self {
+        case .refill: return Color(red: 0.25, green: 0.72, blue: 0.45)
+        case .planEnds: return Color(red: 0.95, green: 0.55, blue: 0.2)
+        case .renewal, .charge: return Color(red: 0.25, green: 0.55, blue: 0.95)
+        case .creditsExpire: return Color(red: 0.9, green: 0.3, blue: 0.3)
+        case .cancelWindowOpens: return Color(red: 0.6, green: 0.45, blue: 0.95)
+        case .freePeriodEnds: return Color(red: 0.9, green: 0.35, blue: 0.65)
+        }
+    }
+    var legend: String {
+        switch self {
+        case .refill: return "Refill"
+        case .planEnds: return "Plan ends / credits lost"
+        case .renewal, .charge: return "Renewal or charge"
+        case .creditsExpire: return "Credits expire"
+        case .cancelWindowOpens: return "Cancel window opens"
+        case .freePeriodEnds: return "Free period ends"
+        }
+    }
+    static let legendOrder: [TimelineEvent.Kind] = [.refill, .planEnds, .renewal, .creditsExpire, .cancelWindowOpens, .freePeriodEnds]
+}
+
+/// "Coming up" as a month calendar: markers per day, cancel windows as bands, and the chosen day's events (or the
+/// next five) below.
+private struct CalendarSection: View {
+    let events: [TimelineEvent]
+    let spans: [TimelineSpan]
+    let now: Date
+    @State private var month = Calendar.current.startOfDay(for: Date())
+    @State private var selected: Date?
+    private let calendar = Calendar.current
+    private static let bandColor = Color(red: 0.6, green: 0.45, blue: 0.95)
+
+    var body: some View {
+        let weeks = TimelineCalendar.month(month, events: events, spans: spans, now: now, calendar: calendar)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Coming up").font(.headline)
+                Spacer()
+                Button { step(-1) } label: { Image(systemName: "chevron.left") }.help("Previous month")
+                Text(month.formatted(.dateTime.month(.wide).year())).font(.callout.weight(.semibold)).frame(minWidth: 130)
+                Button { step(1) } label: { Image(systemName: "chevron.right") }.help("Next month")
+                Button("Today") { month = calendar.startOfDay(for: now); selected = nil }
+            }.buttonStyle(.borderless)
+            HStack(spacing: 0) {
+                ForEach(Array(MonthGrid.weekdaySymbols(calendar: calendar, short: true).enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
-            }.font(.caption2).foregroundStyle(.secondary).padding(.top, 8)
+            }
+            VStack(spacing: 0) {
+                ForEach(weeks) { week in
+                    weekRow(week)
+                    Divider().opacity(0.5)
+                }
+            }
+            legend
+            Divider()
+            detail
         }.padding(12).background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.06)))
+    }
+
+    private func step(_ months: Int) {
+        month = calendar.date(byAdding: .month, value: months, to: month) ?? month
+        selected = nil
+    }
+
+    private func weekRow(_ week: CalendarWeek) -> some View {
+        VStack(spacing: 2) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(week.days) { day in dayCell(day) }
+            }
+            if week.lanes > 0 {
+                GeometryReader { geometry in
+                    let width = geometry.size.width / 7
+                    ForEach(week.segments) { segment in
+                        let left = width * CGFloat(segment.startColumn) + (segment.startsHere ? 3 : 0)
+                        let right = width * CGFloat(segment.endColumn + 1) - (segment.endsHere ? 3 : 0)
+                        UnevenBand(roundLeft: segment.startsHere, roundRight: segment.endsHere)
+                            .fill(Self.bandColor.opacity(0.28))
+                            .overlay(alignment: .leading) {
+                                if segment.startsHere || segment.startColumn == 0 {
+                                    Text(segment.title).font(.system(size: 9, weight: .medium)).lineLimit(1)
+                                        .padding(.horizontal, 5)
+                                }
+                            }
+                            .frame(width: max(4, right - left), height: 13)
+                            .offset(x: left, y: CGFloat(segment.lane) * 15)
+                            .help(segment.title + " · cancel in this period to keep it free")
+                    }
+                }.frame(height: CGFloat(week.lanes) * 15)
+            }
+        }.padding(.vertical, 3)
+    }
+
+    private func dayCell(_ day: CalendarDay) -> some View {
+        let isSelected = selected == day.date
+        return Button { selected = isSelected ? nil : day.date } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(calendar.component(.day, from: day.date))")
+                    .font(.system(size: 11, weight: day.isToday ? .bold : .regular)).monospacedDigit()
+                    .foregroundStyle(day.isToday ? Color.white : day.inMonth ? Color.primary : Color.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(day.isToday ? Color.accentColor : .clear))
+                ForEach(day.shown) { event in marker(event) }
+                if day.overflow > 0 {
+                    Text("+\(day.overflow)").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 3)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(3)
+            .frame(maxWidth: .infinity, minHeight: 66, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.15) : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isSelected ? Color.accentColor.opacity(0.6) : .clear))
+            .contentShape(Rectangle())
+            .opacity(day.isPast ? 0.45 : day.inMonth ? 1 : 0.7)
+        }.buttonStyle(.plain)
+            .help(day.events.map { $0.title }.joined(separator: "\n"))
+            .accessibilityLabel(day.date.formatted(date: .complete, time: .omitted) + (day.events.isEmpty ? "" : ", \(day.events.count) events"))
+    }
+
+    private func marker(_ event: TimelineEvent) -> some View {
+        let soon = TimelineCalendar.soon(event.date, now: now)
+        return Text(event.account)
+            .font(.system(size: 9, weight: soon ? .semibold : .medium)).lineLimit(1).truncationMode(.tail)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 3).fill(event.kind.color.opacity(0.25)))
+            .overlay(alignment: .leading) { Rectangle().fill(event.kind.color).frame(width: 2) }
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(soon ? Color.orange : .clear, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+
+    private var legend: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(TimelineEvent.Kind.legendOrder, id: \.self) { kind in
+                HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(kind.color).frame(width: 9, height: 9); Text(kind.legend) }
+            }
+            HStack(spacing: 4) { Capsule().fill(Self.bandColor.opacity(0.35)).frame(width: 18, height: 8); Text("Cancel window") }
+            HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).strokeBorder(Color.orange).frame(width: 9, height: 9); Text("Within 7 days") }
+        }.font(.caption2).foregroundStyle(.secondary)
+    }
+
+    /// The selected day's events, or the next five.
+    @ViewBuilder private var detail: some View {
+        let list = selected.map { TimelineCalendar.events(on: $0, in: events, calendar: calendar) } ?? TimelineCalendar.agenda(events, now: now)
+        HStack {
+            Text(selected.map { CreditFormat.day($0) } ?? "Next up").font(.subheadline.weight(.semibold))
+            Spacer()
+            if selected != nil { Button("Show next up") { selected = nil }.buttonStyle(.link).font(.caption) }
+        }
+        if list.isEmpty {
+            Text(selected == nil ? "Nothing coming up." : "Nothing on this day.").font(.callout).foregroundStyle(.secondary)
+        }
+        ForEach(list) { e in
+            let soon = TimelineCalendar.soon(e.date, now: now)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2).fill(e.kind.color).frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(e.title).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(([e.service.title, selected == nil ? CreditFormat.dayTime(e.date, now: now)
+                           : (CreditFormat.dateOnly(e.date) ? nil : e.date.formatted(.dateTime.hour().minute())),
+                           e.charge.map { String(format: "$%.2f", $0) }, e.atRisk.flatMap { $0 > 0 ? (e.unit == "USD" ? String(format: "$%.2f", $0) : "\(Int($0).formatted()) \(e.unit ?? "")") + " at stake" : nil }]
+                          .compactMap { $0 }).joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(CreditFormat.countdown(e.date, now: now)).font(.caption.weight(soon ? .semibold : .regular))
+                    .foregroundStyle(soon ? Color.orange : Color.secondary)
+            }.opacity(e.date <= now ? 0.5 : 1)
+        }
+    }
+}
+
+/// A band whose ends are rounded only where the span starts or ends in that week row.
+private struct UnevenBand: Shape {
+    let roundLeft: Bool, roundRight: Bool
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.height / 2, 6)
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + (roundLeft ? r : 0), y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - (roundRight ? r : 0), y: rect.minY))
+        if roundRight { p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.midY), radius: r, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false) }
+        else { p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY)) }
+        p.addLine(to: CGPoint(x: rect.minX + (roundLeft ? r : 0), y: rect.maxY))
+        if roundLeft { p.addArc(center: CGPoint(x: rect.minX + r, y: rect.midY), radius: r, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false) }
+        else { p.addLine(to: CGPoint(x: rect.minX, y: rect.minY)) }
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -392,6 +553,7 @@ private struct AccountEditor: View {
                 if a.kind == .prepaid || a.service == .codex || !a.service.readsKey {
                     Section("Balance") {
                         Toggle("Enter the balance by hand", isOn: $hasBalance)
+                            .onChange(of: hasBalance) { on in if on && a.balanceAsOf == nil { a.balanceAsOf = Date() } }
                         if hasBalance {
                             TextField("Balance", value: $a.manualBalance, format: .number)
                             TextField("Unit", text: Binding(get: { a.balanceUnit ?? (a.kind == .prepaid ? "USD" : "credits") },
@@ -400,6 +562,7 @@ private struct AccountEditor: View {
                                        displayedComponents: .date)
                         }
                         Toggle("The whole balance expires", isOn: $hasExpiry)
+                            .onChange(of: hasExpiry) { on in if on && a.balanceExpires == nil { a.balanceExpires = Date() } }
                         if hasExpiry {
                             DatePicker("Expires", selection: Binding(get: { a.balanceExpires ?? Date() }, set: { a.balanceExpires = $0 }))
                         }

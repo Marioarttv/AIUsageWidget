@@ -32,6 +32,11 @@ final class SubscriptionsModel: ObservableObject {
     private var unreadable: [Data] = []
     private var cache = CreditCache()
     private var pendingRefills: [CreditAlert] = []
+    /// Alerts handed to macOS but not yet confirmed, so an overlapping check doesn't send them again.
+    private var sending: Set<String> = []
+    /// Bumped when an account's key changes: a reading started with the old key is dropped.
+    private var generation: [String: Int] = [:]
+    private var importing = false
     private let demo: Bool
     private weak var usage: UsageModel?
     private var cancellables = Set<AnyCancellable>()
@@ -75,6 +80,7 @@ final class SubscriptionsModel: ObservableObject {
         cache.snapshots[account.id] = nil
         states[account.id] = nil
         saveAccounts()
+        evaluate()
         changed()
     }
 
@@ -82,12 +88,16 @@ final class SubscriptionsModel: ObservableObject {
         guard CreditKeychain.save(key, account: account.id) else { message = "Couldn't save the key in the Keychain"; return }
         keys.insert(account.id)
         cache.snapshots[account.id] = nil
-        refresh(manual: true, only: account.id)
+        generation[account.id, default: 0] += 1
+        // A read with the old key may still run: it is dropped on arrival, and this one starts as soon as it's done.
+        states[account.id, default: CreditState()].lastAttempt = .distantPast
+        if !state(account.id).refreshing { refresh(manual: true, only: account.id) }
     }
 
     func removeKey(for account: CreditAccount) {
         CreditKeychain.delete(account: account.id)
         keys.remove(account.id)
+        generation[account.id, default: 0] += 1
         changed()
     }
 
@@ -209,26 +219,34 @@ final class SubscriptionsModel: ObservableObject {
         }
         guard !due.isEmpty else { evaluate(); return }
         for a in due { states[a.id, default: CreditState()].refreshing = true; states[a.id]!.lastAttempt = now }
+        let started = Dictionary(uniqueKeysWithValues: due.map { ($0.id, generation[$0.id] ?? 0) })
         Task {
             await withTaskGroup(of: (CreditAccount, CreditFetch).self) { group in
                 for account in due {
                     group.addTask {
                         let id = account.id
                         guard let key = await Task.detached(priority: .utility, operation: { CreditKeychain.read(account: id) }).value else {
-                            return (account, .failed("Couldn't read the key from the Keychain · paste it again"))
+                            return (account, .rejected("Couldn't read the key from the Keychain · paste it again"))
                         }
                         return (account, await CreditFetcher.fetch(account.service, key: key))
                     }
                 }
-                for await (account, result) in group { apply(result, to: account) }
+                for await (account, result) in group { apply(result, to: account, generation: started[account.id] ?? 0) }
             }
             evaluate()
         }
     }
 
-    private func apply(_ result: CreditFetch, to account: CreditAccount) {
+    private func apply(_ result: CreditFetch, to account: CreditAccount, generation started: Int) {
         now = Date()
+        // A removed account stays removed.
+        guard let account = accounts.first(where: { $0.id == account.id }) else { states[account.id] = nil; return }
         states[account.id, default: CreditState()].refreshing = false
+        // Read with a key that has since been replaced: read again with the new one.
+        guard started == generation[account.id] ?? 0 else {
+            if keys.contains(account.id) { refresh(manual: true, only: account.id) }
+            return
+        }
         switch result {
         case .reading(let snapshot):
             if settings.refillAlerts, let alert = planner.refilled(account, old: cache.snapshots[account.id], new: snapshot) {
@@ -257,15 +275,19 @@ final class SubscriptionsModel: ObservableObject {
         var alerts = planner.alerts(views, settings: settings) + pendingRefills
         if let digest = planner.digest(views, settings: settings) { alerts.append(digest) }
         cache.ledger.prune(holding: planner.holding(views), now: now)
-        let due = cache.ledger.due(alerts)
-        pendingRefills.removeAll()
+        let due = cache.ledger.due(alerts).filter { !sending.contains($0.id) }
+        sending.formUnion(due.map(\.id))
         Task {
             if !due.isEmpty, let notifications = usage?.notifications {
                 let sent = Set(await notifications.send(credit: due))
                 cache.ledger.markSent(due.filter { sent.contains($0.id) })
+                // Refill alerts aren't worked out again, so they wait here until macOS takes them.
+                pendingRefills.removeAll { sent.contains($0.id) }
             }
+            sending.subtract(due.map(\.id))
             saveCache()
-            export(views)
+            // Worked out again: readings or edits may have arrived while macOS took the notifications.
+            export(self.views)
             changed()
         }
     }
@@ -306,8 +328,10 @@ final class SubscriptionsModel: ObservableObject {
             }
         }
         guard !found.isEmpty else { message = "No ElevenLabs keys found in those files"; return }
+        guard !importing else { message = "An import is still running"; return }
+        importing = true
         message = "Checking \(found.count) key\(found.count == 1 ? "" : "s") with ElevenLabs…"
-        Task { await importKeys(found) }
+        Task { await importKeys(found); importing = false }
     }
 
     private func importKeys(_ found: [(label: String, key: String)]) async {
@@ -341,7 +365,7 @@ final class SubscriptionsModel: ObservableObject {
         refresh(manual: true)
     }
 
-    /// ".env.fifth.local" → "fifth"; ".env.local" or ".env" → the folder's name.
+    /// ".env.work.local" → "work"; ".env.local" or ".env" → the folder's name.
     static func label(for url: URL) -> String {
         let parts = url.lastPathComponent.split(separator: ".").map(String.init).filter { !["env", "local", ""].contains($0) }
         return parts.first ?? url.deletingLastPathComponent().lastPathComponent
@@ -403,7 +427,11 @@ final class SubscriptionsModel: ObservableObject {
         let incoming = try decoder.decode([CreditAccount].self, from: Data(contentsOf: url))
         var loaded = CreditAccountStore.decode(UserDefaults.standard.data(forKey: accountsKey))
         for account in incoming {
-            if let index = loaded.accounts.firstIndex(where: { $0.id == account.id }) { loaded.accounts[index] = account }
+            if let index = loaded.accounts.firstIndex(where: { $0.id == account.id }) {
+                // A key never follows its account to another service.
+                if loaded.accounts[index].service != account.service { CreditKeychain.delete(account: account.id) }
+                loaded.accounts[index] = account
+            }
             else { loaded.accounts.append(account) }
         }
         guard let data = CreditAccountStore.encode(loaded.accounts, unreadable: loaded.unreadable) else { throw CocoaError(.fileWriteUnknown) }
@@ -414,7 +442,8 @@ final class SubscriptionsModel: ObservableObject {
     nonisolated static func listAccounts() -> [[String: Any]] {
         let keys = CreditKeychain.accountsWithKeys()
         return CreditAccountStore.decode(UserDefaults.standard.data(forKey: accountsKey)).accounts.map {
-            ["id": $0.id, "service": $0.service.rawValue, "label": $0.label, "group": $0.group.rawValue, "hasKey": keys.contains($0.id)]
+            ["id": $0.id, "service": $0.service.rawValue, "label": $0.label, "group": $0.group.rawValue, "hasKey": keys.contains($0.id),
+             "readsKey": $0.service.readsKey]
         }
     }
 }
