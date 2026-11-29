@@ -7,6 +7,8 @@ import UsageCore
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
     var onOpen: (() -> Void)?
+    /// Opens the Subscriptions & Credits window, for credit alerts.
+    var onOpenSubscriptions: (() -> Void)?
     override init() { super.init(); center.delegate = self }
 
     func permission(request: Bool = false) async -> UNAuthorizationStatus {
@@ -49,12 +51,35 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         return accepted
     }
 
+    /// Credit and subscription alerts, one notification each. Returns the ids macOS accepted.
+    func send(credit alerts: [CreditAlert]) async -> [String] {
+        let status = await permission()
+        guard status == .authorized || status == .provisional else { return [] }
+        var accepted: [String] = []
+        for alert in alerts {
+            let content = UNMutableNotificationContent()
+            content.title = alert.title
+            content.body = alert.body
+            content.sound = .default
+            content.threadIdentifier = "credits:" + alert.accountID
+            content.userInfo = ["subscriptions": true]
+            let digest = SHA256.hash(data: Data(("credit|" + alert.id).utf8))
+            let identifier = digest.map { String(format: "%02x", $0) }.joined()
+            do {
+                try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+                accepted.append(alert.id)
+            } catch { /* Sent again at the next check while it still applies. */ }
+        }
+        return accepted
+    }
+
     func test() async -> Bool {
         let status = await permission(request: true)
         guard status == .authorized || status == .provisional else { return false }
         let content = UNMutableNotificationContent()
         content.title = "AI Usage Widget notifications are ready"
-        content.body = "You’ll be notified below 10% remaining in a 5-hour window and after a confirmed usage reset."
+        content.body = "You’ll be notified below 10% remaining in a 5-hour window, after a confirmed usage reset, "
+            + "and before credits are lost or a subscription charges."
         content.sound = .default
         do {
             try await center.add(UNNotificationRequest(identifier: "notification-test", content: content, trigger: nil))
@@ -68,7 +93,8 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void) {
-        Task { @MainActor in self.onOpen?() }
+        let subscriptions = response.notification.request.content.userInfo["subscriptions"] as? Bool ?? false
+        Task { @MainActor in if subscriptions, let open = self.onOpenSubscriptions { open() } else { self.onOpen?() } }
         completionHandler()
     }
 }

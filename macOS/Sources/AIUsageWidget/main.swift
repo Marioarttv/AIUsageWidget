@@ -40,6 +40,32 @@ if arguments.contains("--check") {
         exit(ok ? 0 : 1)
     }
     RunLoop.main.run()
+} else if arguments.contains("--list-credit-accounts") {
+    // Ids, services, labels and whether a key is stored; never a key.
+    let data = try? JSONSerialization.data(withJSONObject: SubscriptionsModel.listAccounts(), options: [.prettyPrinted, .sortedKeys])
+    FileHandle.standardOutput.write((data ?? Data()) + Data([10]))
+    exit(0)
+} else if let index = arguments.firstIndex(of: "--import-credit-accounts"), let path = arguments.dropFirst(index + 1).first {
+    // Adds or replaces Subscriptions & Credits accounts from a JSON file. Quit the widget first.
+    do {
+        let count = try SubscriptionsModel.importAccounts(from: URL(fileURLWithPath: path))
+        print("Imported \(count) account\(count == 1 ? "" : "s")")
+        exit(0)
+    } catch { FileHandle.standardError.write(Data("import failed: \(error)\n".utf8)); exit(1) }
+} else if let index = arguments.firstIndex(of: "--set-credit-key"), let account = arguments.dropFirst(index + 1).first {
+    // Reads an API key from standard input into the account's Keychain item, so the app itself owns the item.
+    // Only from a pipe or file (never typed, where it would echo), for an existing account that uses a key; first line only.
+    func fail(_ text: String) -> Never { FileHandle.standardError.write(Data((text + "\n").utf8)); exit(1) }
+    if isatty(STDIN_FILENO) != 0 { fail("pipe the key in, e.g. --set-credit-key <id> < keyfile") }
+    guard SubscriptionsModel.listAccounts().contains(where: { ($0["id"] as? String) == account && ($0["readsKey"] as? Bool) == true })
+    else { fail("no account \(account) that uses an API key (see --list-credit-accounts)") }
+    let input = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let key = input.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    // A whole .env line (NAME=value) is refused; a key may itself contain "=".
+    guard !key.contains(" "), key.range(of: "^[A-Za-z_][A-Za-z0-9_]*=", options: .regularExpression) == nil,
+          CreditKeychain.save(key, account: account) else { fail("no key saved") }
+    print("Key saved for \(account)")
+    exit(0)
 } else if let index = arguments.firstIndex(of: "--render-demo") {
     let folder = URL(fileURLWithPath: arguments.dropFirst(index + 1).first ?? ".", isDirectory: true)
     MainActor.assumeIsolated {
@@ -52,9 +78,10 @@ if arguments.contains("--check") {
 } else {
     let bundleID = Bundle.main.bundleIdentifier ?? "com.mariomanzocco.aiusagewidget"
     let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { $0.processIdentifier != getpid() }
-    if arguments.contains("--diagnostics") || other != nil {
+    if arguments.contains("--diagnostics") || arguments.contains("--subscriptions") || other != nil {
+        let command = arguments.contains("--diagnostics") ? "diagnostics" : arguments.contains("--subscriptions") ? "subscriptions" : "show"
         DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.mariomanzocco.aiusagewidget.command"),
-            object: arguments.contains("--diagnostics") ? "diagnostics" : "show", userInfo: nil, deliverImmediately: true)
+            object: command, userInfo: nil, deliverImmediately: true)
         exit(0)
     }
     MainActor.assumeIsolated {

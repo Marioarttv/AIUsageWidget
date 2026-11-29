@@ -24,6 +24,14 @@ struct WidgetView: View {
                         Text("AI USAGE").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(1.4)
                     }.foregroundStyle(.secondary).allowsHitTesting(false)
                 }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 22)
+                Button { model.onOpenSubscriptions?() } label: {
+                    Image(systemName: "creditcard")
+                        .overlay(alignment: .topTrailing) {
+                            if model.subscriptionsNeedYou > 0 { Circle().fill(Color.orange).frame(width: 6, height: 6).offset(x: 3, y: -2) }
+                        }
+                }.help(model.subscriptionsNeedYou > 0 ? "Subscriptions & credits · \(model.subscriptionsNeedYou) need you"
+                       : "Subscriptions & credits")
+                    .accessibilityLabel("Subscriptions and credits")
                 Button { model.refresh(manual: true) } label: {
                     Image(systemName: "arrow.clockwise").opacity(model.refreshing ? 0.35 : 1)
                 }.disabled(model.refreshing).help("Refresh usage").accessibilityLabel("Refresh usage")
@@ -35,6 +43,8 @@ struct WidgetView: View {
                     .help(model.topmost ? "Place behind other windows" : "Keep above other windows")
                     .accessibilityLabel(model.topmost ? "Switch to desktop mode" : "Switch to always on top")
                 Menu {
+                    Button("Subscriptions & Credits…") { model.onOpenSubscriptions?() }
+                    Divider()
                     Toggle("Show Desktop Panel", isOn: $model.panelVisible)
                     Toggle("Always on Top", isOn: $model.topmost)
                     Button("Reposition on This Display") { model.onShow?() }

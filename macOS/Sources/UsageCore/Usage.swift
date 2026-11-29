@@ -37,8 +37,10 @@ public struct UsageSnapshot: Codable, Equatable {
     public let updatedAt: Date
     public let windows: [UsageWindow]
     public let plan: String?
-    public init(updatedAt: Date, windows: [UsageWindow], plan: String? = nil) {
-        self.updatedAt = updatedAt; self.windows = windows; self.plan = plan
+    /// Prepaid Codex credits, when a ChatGPT sign-in reports them.
+    public var credits: CodexCredits?
+    public init(updatedAt: Date, windows: [UsageWindow], plan: String? = nil, credits: CodexCredits? = nil) {
+        self.updatedAt = updatedAt; self.windows = windows; self.plan = plan; self.credits = credits
     }
     public var primary: UsageWindow? {
         windows.min { ($0.minutes ?? Int.max) < ($1.minutes ?? Int.max) }
@@ -118,7 +120,7 @@ public enum UsageParser {
         if windows.isEmpty, let bucket = root["rateLimits"] as? [String: Any] {
             add(bucket, id: bucket["limitId"] as? String ?? "codex", multiple: false)
         }
-        return UsageSnapshot(updatedAt: now, windows: windows, plan: plan)
+        return UsageSnapshot(updatedAt: now, windows: windows, plan: plan, credits: CreditParser.codexCredits(data))
     }
 
     public static func claude(_ data: Data, now: Date = Date(), plan: String? = nil) throws -> UsageSnapshot {

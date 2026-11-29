@@ -9,10 +9,12 @@ enum StatusIcon {
     private static let attributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.black]
 
-    static func image(_ readings: [Reading]) -> NSImage {
+    /// `badge` adds a small dot after the readings when something in Subscriptions & Credits needs the user.
+    static func image(_ readings: [Reading], badge: Bool = false) -> NSImage {
         let texts = readings.map { NSAttributedString(string: $0.value, attributes: attributes) }
+        let dot: CGFloat = 5
         let width = texts.reduce(CGFloat(0)) { $0 + mark + markGap + ceil($1.size().width) }
-            + readingGap * CGFloat(max(0, texts.count - 1))
+            + readingGap * CGFloat(max(0, texts.count - 1)) + (badge ? dot + 3 : 0)
         let image = NSImage(size: NSSize(width: width, height: height), flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             var x: CGFloat = 0
@@ -30,10 +32,15 @@ enum StatusIcon {
                 text.draw(at: NSPoint(x: x, y: (height - size.height) / 2))
                 x += ceil(size.width)
             }
+            if badge {
+                context.setFillColor(NSColor.black.cgColor)
+                context.fillEllipse(in: CGRect(x: x + 3, y: 2, width: dot, height: dot))
+            }
             return true
         }
         image.isTemplate = true
         image.accessibilityDescription = readings.map { "\($0.name) \($0.value)" }.joined(separator: ", ")
+            + (badge ? ", subscriptions need attention" : "")
         return image
     }
 }

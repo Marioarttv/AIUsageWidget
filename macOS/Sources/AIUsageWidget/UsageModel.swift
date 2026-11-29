@@ -83,6 +83,11 @@ final class UsageModel: ObservableObject {
     @Published var loginEnabled = SMAppService.mainApp.status == .enabled
     @Published var notificationStatus = "Checking notifications…"
     @Published var message: String?
+    /// How many things in Subscriptions & Credits need the user; shown as a dot in the menu bar and the panel.
+    @Published var subscriptionsNeedYou = 0
+    var onOpenSubscriptions: (() -> Void)?
+    /// After each refresh, so credit accounts can follow the same loop.
+    var onRefreshed: (() -> Void)?
     var onWindowSettings: (() -> Void)?
     var onUpdate: (() -> Void)?
     var onShow: (() -> Void)?
@@ -331,6 +336,7 @@ final class UsageModel: ObservableObject {
             await updateNotificationStatus()
             refreshing = false
             onUpdate?()
+            onRefreshed?()
             scheduleRefresh()
             if refreshAgain { refreshAgain = false; refresh(manual: true) }
         }

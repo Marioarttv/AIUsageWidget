@@ -48,6 +48,75 @@ The panel shows an Antigravity section, and the menu bar a Gemini mark, once the
 - **How it is read:** at each refresh the widget runs `antigravity -p /usage --output-format json` once, in an empty private folder (`~/Library/Application Support/AIUsageWidget/antigravity-workspace`), with no model turn, update check, log file or listening port, and stops it after 35 seconds at most. The CLI owns the Google sign-in, which it keeps in the login Keychain (item `gemini`), and renews it as needed. The widget only checks that the item exists, reading its attributes, never the token.
 - **Signed out:** the CLI would open a browser to sign in. The widget runs it without a PATH, so it can't, and stops it as soon as it asks for a login. The section then says *Sign-in expired · Open Antigravity in T3 Code* (or *Run antigravity in Terminal*). Signing in there fixes it; the widget doesn't start the CLI again for that sign-in until it changes, you press ↻, or half an hour has passed.
 
+## Subscriptions & credits
+
+Click the card icon in the panel header (or **⋯ → Subscriptions & Credits…**, or right-click the menu-bar item) to open a window with every AI plan and prepaid balance in one place. It follows the system's light or dark appearance.
+
+- **Accounts.** Claude, each tracked ChatGPT sign-in and Antigravity appear by themselves; their renewal dates are the same ones as on the usage cards, so editing either changes both. A ChatGPT account follows its sign-in's account ID, so another login in the same Codex folder never inherits its dates or credits. Use **Add** for ElevenLabs, Venice, Atlas Cloud, Claude API credits or any other prepaid balance. Each account has a group (*In use*, *Not in the payer order*, *Drained or out of use*) and an optional payer order (“pays 1st”).
+- **What is read live.** ChatGPT sign-ins: prepaid Codex credits, from the same `account/rateLimits/read` reading as the limits. ElevenLabs (`GET /v1/user/subscription`, plus `GET /v1/user` to recognise two keys of the same account): credits used and left, monthly refill, yearly or monthly billing, a scheduled cancellation, the next invoice and its discount, voice slots. Venice (`GET /api/v1/api_keys/rate_limits`, which works with an inference key): USD, DIEM and bundled-credit balances and the API tier. Atlas Cloud (`GET /public/v1/balance`, a model API key that starts with `apikey-` and has balance read permission; management keys are refused): available, frozen and bonus balance.
+- **Entered by hand.** Renewal or end dates with a price, free periods with a cancel window (“cancel from … until before …, then $22 / month”), a balance with its “as of” day, a date when the whole balance expires, and prepaid top-ups that each expire on their own date (one year by default, as for Atlas Cloud and Claude API credit). For top-ups the view assumes the oldest credit is used first, so a top-up that expires loses only what the balance holds beyond the top-ups that expire later. Venice doesn't document whether unused bundled credits carry over, so they aren't counted as lost.
+- **The view.** A *Needs you* banner (a cancel window that is open, credits lost within 2 days, a charge within 3 days, a key that fails, a low balance, or a date, balance or key still to enter), totals (credits usable now, the next two “spend by” dates, the next refills, prepaid money), a *Coming up* calendar, and one card per account with refresh, billing page and edit buttons. A dot on the menu-bar item and the panel's card icon shows that something needs you.
+- **Coming up** is a month calendar: weeks start on your locale's first weekday, today is highlighted and past days are dimmed. Each event sits on its local day as a small chip coloured by kind (refill, plan end or credits lost, renewal or charge, credits expire, cancel window opens, free period ends), up to three per day and then “+N”; events within 7 days have an orange outline. A free period's cancel window is drawn as a band across the days it covers, so you can see when cancelling is safe. Use the arrows or **Today** to move between months. Click a day to list its events below the grid (account, what happens, amount, time); with no day selected, the next five events are listed.
+- **Keys** are pasted in the account editor and saved straight to the login Keychain, one generic-password item per account under the service `com.mariomanzocco.aiusagewidget.credits`; the editor never shows them again. **Add → Import ElevenLabs Keys from .env Files…** reads `ELEVENLABS_API_KEY`-style lines (also `XI_API_KEY` and numbered variants) from the files you choose; a key that belongs to an account already listed fills in its missing key instead of adding it twice. Keys are read from the Keychain without any prompt, only for a refresh, and never logged, cached or written to a file.
+- **Refresh.** Keyed accounts are read on the widget's normal refresh loop, at most every 30 minutes each; **Refresh all** and each card's refresh button read now. A network problem keeps the last reading; a rejected key is shown on the card.
+
+**Notifications** (choose them under **Notifications** in the window; each is sent once):
+
+- Credits that will be lost (a refill, a plan end, an expiring balance or top-up): 7 days, 2 days and 1 day before, only when at least 5% of the plan (adjustable) or $1 is left. Each expiry day is checked on its own, so a small expiring top-up never hides a larger one. A first sighting inside a later stage sends only that stage.
+- A charge: 3 days before, with the amount.
+- A free period: when its cancel window opens, and a last warning 3 days before it ends. This works on any account and also while its key fails, since the dates are your own.
+- A prepaid balance below the warning amount set on the account; it warns again only after the balance has recovered above 110% of it.
+- Optional, off by default: a refill that happened, and a morning summary from 8:00.
+
+Retired accounts, failed readings and readings older than six hours never warn about amounts or charges read from a service; dates you entered still warn. A renewal date you entered counts until the end of that day. Alert history is kept in `credits.json`.
+
+### subscriptions.json
+
+After each check the widget writes `~/Library/Application Support/AIUsageWidget/subscriptions.json` (private to the user) for scripts and agents. It never contains a key. Dates are ISO 8601; money is in the account's currency (USD unless set).
+
+```jsonc
+{
+  "version": 1,
+  "updatedAt": "2026-12-01T09:00:00Z",
+  "accounts": [{
+    "id": "…", "label": "Studio", "service": "elevenLabs",   // claude, codex, antigravity, claudeAPI, elevenLabs, venice, atlasCloud, other
+    "kind": "refillPlan",                                    // limitPlan, refillPlan, prepaid
+    "group": "active", "payerRank": 1,                       // active, spare, retired
+    "style": "monthly", "tag": "creator · monthly",          // yearly, student, monthly, ending, drained, prepaid, limit
+    "left": 39000, "limit": 100000, "unit": "credits",       // unit "USD" for prepaid money
+    "balances": [{"unit": "credits", "amount": 39000}],
+    "updatedAt": "…", "error": null, "hasKey": true,
+    "lossAt": "…", "lossAmount": 39000, "lossReason": "refills",   // refills, ends, expire, expires
+    "cancelBefore": null, "ended": false,
+    "missing": [],                                           // "renewal date", "balance", "API key"
+    "notes": ["…"],
+    "plan": {"next": "…", "cycle": "monthly", "reported": false, "price": 22, "currency": "USD"},
+    "refillAt": "…", "endsAt": null, "nextInvoiceAt": "…", "nextInvoiceAmount": 22,
+    "cancelWindow": {"opens": "…", "freeUntil": "…", "costAfter": "$22 / month"},
+    "topUps": [{"amount": 25, "purchased": "…", "expires": "…"}]
+  }],
+  "timeline": [{"date": "…", "accountId": "…", "account": "Studio", "service": "elevenLabs",
+                "kind": "refill", "title": "Studio refills to 100,000", "charge": null, "atRisk": 39000, "unit": "credits"}],
+  "needsYou": [{"accountId": "…", "reason": "cancelNow", "text": "…"}]
+}
+```
+
+Fields that don't apply are `null` or left out (`plan`, `refillAt`, `cancelWindow` and `topUps` only appear when known). Timeline kinds: `refill`, `planEnds`, `renewal`, `charge`, `creditsExpire`, `cancelWindowOpens`, `freePeriodEnds`; it lists events from two days ago on. Reasons: `cancelNow`, `losing`, `charge`, `missing`, `keyFailed`, `lowBalance`.
+
+### Setting up accounts from the command line
+
+For scripted setups, with the widget quit:
+
+```sh
+APP="$HOME/Applications/AI Usage Widget.app/Contents/MacOS/AIUsageWidget"
+"$APP" --import-credit-accounts accounts.json   # adds or replaces accounts by id (a JSON array of accounts, dates ISO 8601)
+"$APP" --set-credit-key <account-id> < keyfile  # the first line of standard input (a pipe or file, never typed) becomes the key
+"$APP" --list-credit-accounts                   # ids, services, labels, whether the service uses a key and whether one is stored
+"$APP" --subscriptions                          # opens the window of the running widget
+```
+
+`--set-credit-key` only accepts an existing account whose service uses a key, and stores the key through the app itself (replacing any older item), so the app reads it later without a Keychain prompt. An import that changes an account's service removes its stored key. Requests never follow redirects, so a key only ever reaches its service's own host.
+
 ## Notifications
 
 Allow notifications on first launch. Use **Send Test Notification** to verify the delivery path. If permission was denied, enable the app in **System Settings → Notifications**. Focus, notification style, and screen-sharing settings can affect banners and sound.
@@ -71,7 +140,7 @@ Detection happens at the next successful refresh while the Mac is awake: at the 
 - **Antigravity:** runs the CLI's own `/usage` command, as described under [Antigravity](#antigravity). The CLI owns sign-in and renewal; the widget never reads the token.
 - Claude's account-usage endpoint is not a public, stable API and can change. The app honors HTTP 429 and `Retry-After`, including date-form headers. It does not install or change Claude status-line configuration.
 
-Usage snapshots and alert history are stored in `~/Library/Application Support/AIUsageWidget/usage.json`. The directory is private to the user. Preferences use the `com.mariomanzocco.aiusagewidget` defaults domain. No conversation content or authentication tokens are stored there.
+Usage snapshots and alert history are stored in `~/Library/Application Support/AIUsageWidget/usage.json`; credit readings and credit alert history in `credits.json` beside it. The directory is private to the user. Preferences use the `com.mariomanzocco.aiusagewidget` defaults domain. No conversation content or authentication tokens are stored there.
 
 Menu-bar marks use [Simple Icons](https://simpleicons.org) path data (CC0); the logos are trademarks of Anthropic, OpenAI and Google. Simple Icons has no Antigravity mark, so Antigravity uses the Google Gemini mark.
 
@@ -104,11 +173,11 @@ To draw the panel and the menu-bar item with built-in sample readings (fictional
 "macOS/build/AI Usage Widget.app/Contents/MacOS/AIUsageWidget" --render-demo site/img
 ```
 
-It writes `macos-panel.png`, `macos-menubar-light.png` and `macos-menubar-dark.png` at 2× and exits. It has to run from inside the built app.
+It writes `macos-panel.png`, `macos-subscriptions.png`, `macos-menubar-light.png` and `macos-menubar-dark.png` at 2× and exits. It has to run from inside the built app.
 
 `diagnostics.json` includes `claudeRenewals`, the number of sign-in renewals since launch, and under `antigravity` whether the CLI was found, its path, whether T3 Code manages it, and since when its sign-in has needed renewing.
 
-Core tests cover Claude sign-in renewal requests, token merging, and Claude Code's refresh lock, Antigravity parsing, CLI discovery and its browser-proof environment, used-up weekly limits zeroing the windows they cover, ChatGPT account discovery, deduplication, and per-account alerts, as well as parsing, missing/zero values, dynamic durations, multiple quota buckets, strict alert thresholds, persistent deduplication, reset confirmation, stale/out-of-order observations, and permission-delay recovery. Set `AIW_KEYCHAIN_TESTS=1` to add a Keychain write/read round trip on a scratch item (never Claude Code's). Live UI, credentials, sign-in renewal against Claude, and macOS notification delivery are separate runtime checks.
+Core tests cover the Subscriptions & credits rules (ElevenLabs, Venice, Atlas Cloud and Codex credit parsing, free-period cancel windows, refills against cancellations, yearly against monthly plans, oldest-first top-up expiry, staged and once-only credit alerts, low-balance re-arming, .env key import and tolerant account storage), Claude sign-in renewal requests, token merging, and Claude Code's refresh lock, Antigravity parsing, CLI discovery and its browser-proof environment, used-up weekly limits zeroing the windows they cover, ChatGPT account discovery, deduplication, and per-account alerts, as well as parsing, missing/zero values, dynamic durations, multiple quota buckets, strict alert thresholds, persistent deduplication, reset confirmation, stale/out-of-order observations, and permission-delay recovery. Set `AIW_KEYCHAIN_TESTS=1` to add a Keychain write/read round trip on a scratch item (never Claude Code's). Live UI, credentials, sign-in renewal against Claude, and macOS notification delivery are separate runtime checks.
 
 ## Remove
 

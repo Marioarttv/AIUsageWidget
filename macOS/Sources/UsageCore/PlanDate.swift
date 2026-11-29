@@ -72,9 +72,9 @@ public enum MonthGrid {
         while cells.count < 42 { cells.append(nil) }
         return cells
     }
-    /// Short weekday symbols in column order, starting on the calendar's first weekday.
-    public static func weekdaySymbols(calendar: Calendar = .current) -> [String] {
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+    /// Weekday symbols in column order, starting on the calendar's first weekday: "M", or "Mon" when `short`.
+    public static func weekdaySymbols(calendar: Calendar = .current, short: Bool = false) -> [String] {
+        let symbols = short ? calendar.shortStandaloneWeekdaySymbols : calendar.veryShortStandaloneWeekdaySymbols
         return (0..<7).map { symbols[(calendar.firstWeekday - 1 + $0) % 7] }
     }
 }

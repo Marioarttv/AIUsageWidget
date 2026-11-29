@@ -33,8 +33,8 @@ Screenshots for the website come from the apps' demo renderers, which use made-u
 
 These apps read sign-ins that grant access to paid accounts. Pull requests must keep to the existing rules:
 
-- Never log, store, upload or display access tokens. Read only what a reading needs.
-- No telemetry and no network requests other than the providers' own usage endpoints and CLIs.
+- Never log, store, upload or display access tokens or API keys. API keys live only in the macOS Keychain. Read only what a reading needs.
+- No telemetry and no network requests other than the providers' own usage endpoints and CLIs, and each credit service's own billing API for accounts the user added a key for.
 - Never commit real emails, tokens or personal paths, including in tests and screenshots. Use `example.com` addresses.
 
 ## Pull requests

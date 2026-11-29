@@ -33,9 +33,12 @@ AI coding subscriptions come with 5-hour and weekly limits. This widget keeps th
 - **What's really left:** once a weekly limit is used up, the shorter limits it covers show 0%, with the time it comes back.
 - **Notifications** when a 5-hour limit drops below 10% and when a limit has reset.
 - **Renewal dates** for each subscription, in a small calendar.
+- **Subscriptions & credits** (macOS): one window for every AI plan and prepaid balance, including ElevenLabs, Venice, Atlas Cloud and Claude API credits. It shows credits left, refills, plan ends, the next charge, expiring top-ups and free periods you have to cancel in time, with a *Coming up* calendar, and notifies you before credits are lost or money is charged. See [Subscriptions & credits](docs/MACOS.md#subscriptions--credits).
 - Sits on the desktop or stays on top. On macOS the menu bar shows one number per provider; on Windows a small strip next to the taskbar clock does.
 
 It uses the sign-ins of the tools you already have (Claude Code, the Codex CLI, the Antigravity CLI), starts no AI conversations, and sends nothing anywhere else. See [Privacy](#privacy).
+
+<div align="center"><img src="site/img/macos-subscriptions.png" alt="The Subscriptions & credits window with sample accounts: a Needs-you banner, credit totals, a Coming up calendar and one card per account" width="560" /><br><sub>Subscriptions & credits on macOS, with sample data</sub></div>
 
 ## Install on macOS
 
@@ -97,7 +100,8 @@ Readings refresh every few minutes; **↻** refreshes now. The details, includin
 - Everything runs on your computer. There is no account, server, analytics or telemetry.
 - The widget asks each provider for your **usage only**: Claude's account usage endpoint (the one behind Claude Code's `/usage`), the Codex CLI's `account/rateLimits/read`, and the Antigravity CLI's `/usage` command. It never starts a model conversation, so readings cost no tokens.
 - Sign-in tokens are only used in memory for those requests. They are never written to the widget's files or logs, and the Antigravity token is never read at all.
-- Saved data is limited to recent readings, alert history and settings, in `~/Library/Application Support/AIUsageWidget` (macOS) or `%LOCALAPPDATA%\AIUsageWidget` (Windows).
+- **Subscriptions & credits (macOS, optional):** API keys you add for ElevenLabs, Venice or Atlas Cloud are stored only in your macOS Keychain. The widget sends each key only to that service's own API (`api.elevenlabs.io`, `api.venice.ai`, `api.atlascloud.ai`), to read the plan and balance: at most every 30 minutes per account while the widget runs, and when you press refresh. Accounts without a key make no requests. Balances and dates you enter by hand stay on your Mac.
+- Saved data is limited to recent readings, alert history and settings, in `~/Library/Application Support/AIUsageWidget` (macOS) or `%LOCALAPPDATA%\AIUsageWidget` (Windows). On macOS that includes `subscriptions.json`, a summary of your accounts for scripts, without keys.
 
 **This is an unofficial tool, provided as is (see [License](#license)).** It reads your own sign-ins on your own computer and only asks for usage numbers, but providers can change or restrict that access at any time. Claude's usage endpoint isn't a documented public API, and Anthropic's [policy on subscription sign-ins](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) reserves the right to restrict how they're used. Use it at your own risk.
 
