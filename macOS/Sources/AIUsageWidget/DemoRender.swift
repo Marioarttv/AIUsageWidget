@@ -13,6 +13,10 @@ enum DemoRender {
                                                 forName: UserDefaults.argumentDomain)
         let model = UsageModel(demo: true)
         try write(panel(model), to: folder.appendingPathComponent("macos-panel.png"))
+        let subscriptions = SubscriptionsModel(usage: model, demo: true)
+        try write(capture(SubscriptionsView(model: subscriptions).background(Color(nsColor: .windowBackgroundColor)), width: 760,
+                          height: 1180, appearance: NSAppearance(named: .darkAqua)),
+                  to: folder.appendingPathComponent("macos-subscriptions.png"))
         for dark in [false, true] {
             try write(menuBar(StatusIcon.image(model.menuReadings), dark: dark),
                       to: folder.appendingPathComponent(dark ? "macos-menubar-dark.png" : "macos-menubar-light.png"))
@@ -35,6 +39,22 @@ enum DemoRender {
             host.layoutSubtreeIfNeeded()
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        window.orderOut(nil)
+        return bitmap
+    }
+
+    /// A view at a fixed size in an offscreen window, captured.
+    private static func capture<Content: View>(_ view: Content, width: CGFloat, height: CGFloat, appearance: NSAppearance?) -> NSBitmapImageRep {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: width, height: height), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.appearance = appearance
+        window.contentView = host
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        host.layoutSubtreeIfNeeded()
         let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: bitmap)
         window.orderOut(nil)

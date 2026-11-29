@@ -181,7 +181,6 @@ public struct SubscriptionPlanner {
     public func longDay(_ date: Date) -> String {
         var style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()
         style.timeZone = calendar.timeZone
-        style.locale = Locale(identifier: "en_GB")
         return date.formatted(style)
     }
     /// "17 Dec", with the year when it isn't this year.

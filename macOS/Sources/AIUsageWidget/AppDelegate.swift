@@ -11,6 +11,8 @@ final class WidgetPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private var model: UsageModel!
+    private var subscriptionsModel: SubscriptionsModel!
+    private let subscriptionsWindow = SubscriptionsWindow()
     private var panel: WidgetPanel!
     private var hosting: NSHostingView<WidgetView>!
     private var statusItem: NSStatusItem!
@@ -26,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         // Ignore SIGPIPE from an unexpectedly terminated CLI without crashing the widget.
         signal(SIGPIPE, SIG_IGN)
         model = UsageModel()
+        subscriptionsModel = SubscriptionsModel(usage: model)
         panel = WidgetPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "AI Usage Widget"
@@ -59,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         model.onShow = { [weak self] in self?.reposition() }
         model.panelCovered = { [weak self] in self?.panelCovered() ?? false }
         model.notifications.onOpen = { [weak self] in self?.showPopover() }
+        model.notifications.onOpenSubscriptions = { [weak self] in self?.showSubscriptions() }
+        model.onOpenSubscriptions = { [weak self] in self?.showSubscriptions() }
+        model.onRefreshed = { [weak self] in self?.subscriptionsModel.usageRefreshed() }
+        subscriptionsModel.onChange = { [weak self] in self?.updatePresentation() }
         // A transient popover would close when the calendar card, a separate window, is clicked.
         PlanDatePanel.shared.onOpen = { [weak self] window in
             guard let self, window === self.popover.contentViewController?.view.window else { return }
@@ -79,13 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func updatePresentation() {
         guard panel != nil else { return }
         // The tooltip names each account, so it decides when to redraw too.
-        let title = model.menuDetails.joined(separator: "\n")
+        let needs = model.subscriptionsNeedYou
+        let title = model.menuDetails.joined(separator: "\n") + "|\(needs)"
         if title != statusTitle, let button = statusItem.button {
             statusTitle = title
             let readings = model.menuReadings
-            button.image = StatusIcon.image(readings)
+            button.image = StatusIcon.image(readings, badge: needs > 0)
             button.setAccessibilityTitle(model.menuTitle)
             button.toolTip = "AI Usage · remaining allowance\n" + model.menuDetails.joined(separator: "\n")
+                + (needs > 0 ? "\n\(needs) subscription item\(needs == 1 ? " needs" : "s need") you" : "")
                 + "\nClick for allowance and reset times."
         }
         let height = ceil(hosting.fittingSize.height)
@@ -193,6 +202,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             show.target = self
             let pin = menu.addItem(withTitle: "Always on Top", action: #selector(togglePin), keyEquivalent: "")
             pin.target = self; pin.state = model.topmost ? .on : .off
+            let subs = menu.addItem(withTitle: "Subscriptions & Credits…", action: #selector(openSubscriptions), keyEquivalent: "")
+            subs.target = self
             menu.addItem(.separator())
             let quit = menu.addItem(withTitle: "Quit AI Usage Widget", action: #selector(quit), keyEquivalent: "q"); quit.target = self
             statusItem.menu = menu; statusItem.button?.performClick(nil); statusItem.menu = nil
@@ -200,6 +211,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         else { showPopover() }
     }
     @objc private func togglePanel() { model.panelVisible.toggle() }
+    @objc private func openSubscriptions() { showSubscriptions() }
+    private func showSubscriptions() {
+        if popover.isShown { popover.performClose(nil) }
+        subscriptionsWindow.show(subscriptionsModel)
+    }
     @objc private func togglePin() { model.topmost.toggle(); model.panelVisible = true }
     @objc private func quit() { NSApp.terminate(nil) }
     private func showPopover() {
@@ -223,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         switch notification.object as? String {
         case "show": showPopover()
         case "diagnostics": model.writeDiagnostics(window: panel)
+        case "subscriptions": showSubscriptions()
         default: break
         }
     }
