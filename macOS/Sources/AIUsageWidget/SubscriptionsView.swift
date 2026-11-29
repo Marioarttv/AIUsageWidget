@@ -229,8 +229,10 @@ private struct CalendarSection: View {
 
     private func weekRow(_ week: CalendarWeek) -> some View {
         VStack(spacing: 2) {
+            // A week without events stays short, so the weeks that matter get the room.
+            let quiet = week.days.allSatisfy { $0.events.isEmpty }
             HStack(alignment: .top, spacing: 0) {
-                ForEach(week.days) { day in dayCell(day) }
+                ForEach(week.days) { day in dayCell(day, height: quiet ? 30 : 66) }
             }
             if week.lanes > 0 {
                 GeometryReader { geometry in
@@ -255,7 +257,7 @@ private struct CalendarSection: View {
         }.padding(.vertical, 3)
     }
 
-    private func dayCell(_ day: CalendarDay) -> some View {
+    private func dayCell(_ day: CalendarDay, height: CGFloat) -> some View {
         let isSelected = selected == day.date
         return Button { selected = isSelected ? nil : day.date } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -271,7 +273,7 @@ private struct CalendarSection: View {
                 Spacer(minLength: 0)
             }
             .padding(3)
-            .frame(maxWidth: .infinity, minHeight: 66, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.15) : .clear))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(isSelected ? Color.accentColor.opacity(0.6) : .clear))
             .contentShape(Rectangle())
@@ -322,7 +324,7 @@ private struct CalendarSection: View {
                     Text(e.title).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Text(([e.service.title, selected == nil ? CreditFormat.dayTime(e.date, now: now)
                            : (CreditFormat.dateOnly(e.date) ? nil : e.date.formatted(.dateTime.hour().minute())),
-                           e.charge.map { String(format: "$%.2f", $0) }, e.atRisk.flatMap { $0 > 0 ? (e.unit == "USD" ? String(format: "$%.2f", $0) : "\(Int($0).formatted()) \(e.unit ?? "")") + " at stake" : nil }]
+                           e.charge.map { String(format: "$%.2f", $0) }, e.atRisk.flatMap { $0 > 0 ? (e.unit == "USD" ? String(format: "$%.2f", $0) : SubscriptionPlanner(now: now).amount($0, unit: e.unit ?? "credits")) + " at stake" : nil }]
                           .compactMap { $0 }).joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
