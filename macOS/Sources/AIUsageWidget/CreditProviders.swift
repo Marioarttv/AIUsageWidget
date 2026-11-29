@@ -25,9 +25,12 @@ enum CreditKeychain {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    /// Reads a key without ever showing a Keychain prompt; nil when missing or not allowed.
-    static func read(account: String) -> String? {
-        interactionLock.lock(); defer { interactionLock.unlock() }
+    enum Read { case key(String), missing, busy }
+    /// Reads a key without ever showing a Keychain prompt. `busy` when another read (such as a Claude prompt the user
+    /// hasn't answered) holds the Keychain for more than a few seconds.
+    static func read(account: String) -> Read {
+        guard interactionLock.lock(before: Date().addingTimeInterval(5)) else { return .busy }
+        defer { interactionLock.unlock() }
         var previous = DarwinBoolean(true)
         SecKeychainGetUserInteractionAllowed(&previous)
         SecKeychainSetUserInteractionAllowed(false)
@@ -38,8 +41,9 @@ enum CreditKeychain {
                                     kSecAttrAccount as String: account, kSecReturnData as String: true,
                                     kSecMatchLimit as String: kSecMatchLimitOne, kSecUseAuthenticationContext as String: context]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let key = String(data: data, encoding: .utf8) else { return .missing }
+        return .key(key)
     }
 
     /// Which accounts have a key, from item attributes only (the keys themselves aren't read).

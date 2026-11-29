@@ -284,7 +284,7 @@ private struct CalendarSection: View {
     }
 
     private func marker(_ event: TimelineEvent) -> some View {
-        let soon = TimelineCalendar.soon(event.date, now: now)
+        let soon = TimelineCalendar.soon(event, now: now, calendar: calendar)
         return Text(event.account)
             .font(.system(size: 9, weight: soon ? .semibold : .medium)).lineLimit(1).truncationMode(.tail)
             .padding(.horizontal, 4).padding(.vertical, 1)
@@ -307,7 +307,7 @@ private struct CalendarSection: View {
 
     /// The selected day's events, or the next five.
     @ViewBuilder private var detail: some View {
-        let list = selected.map { TimelineCalendar.events(on: $0, in: events, calendar: calendar) } ?? TimelineCalendar.agenda(events, now: now)
+        let list = selected.map { TimelineCalendar.events(on: $0, in: events, calendar: calendar) } ?? TimelineCalendar.agenda(events, now: now, calendar: calendar)
         HStack {
             Text(selected.map { CreditFormat.day($0) } ?? "Next up").font(.subheadline.weight(.semibold))
             Spacer()
@@ -317,7 +317,7 @@ private struct CalendarSection: View {
             Text(selected == nil ? "Nothing coming up." : "Nothing on this day.").font(.callout).foregroundStyle(.secondary)
         }
         ForEach(list) { e in
-            let soon = TimelineCalendar.soon(e.date, now: now)
+            let soon = TimelineCalendar.soon(e, now: now, calendar: calendar)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2).fill(e.kind.color).frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 1) {
@@ -331,7 +331,7 @@ private struct CalendarSection: View {
                 Spacer(minLength: 8)
                 Text(CreditFormat.countdown(e.date, now: now)).font(.caption.weight(soon ? .semibold : .regular))
                     .foregroundStyle(soon ? Color.orange : Color.secondary)
-            }.opacity(e.date <= now ? 0.5 : 1)
+            }.opacity(TimelineCalendar.over(e, now: now, calendar: calendar) ? 0.5 : 1)
         }
     }
 }

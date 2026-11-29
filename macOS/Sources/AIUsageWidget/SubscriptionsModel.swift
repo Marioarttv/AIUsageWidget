@@ -85,7 +85,10 @@ final class SubscriptionsModel: ObservableObject {
     }
 
     func setKey(_ key: String, for account: CreditAccount) {
-        guard CreditKeychain.save(key, account: account.id) else { message = "Couldn't save the key in the Keychain"; return }
+        guard CreditKeychain.save(key, account: account.id) else {
+            keys = CreditKeychain.accountsWithKeys()
+            message = "Couldn't save the key in the Keychain"; return
+        }
         keys.insert(account.id)
         cache.snapshots[account.id] = nil
         generation[account.id, default: 0] += 1
@@ -225,10 +228,11 @@ final class SubscriptionsModel: ObservableObject {
                 for account in due {
                     group.addTask {
                         let id = account.id
-                        guard let key = await Task.detached(priority: .utility, operation: { CreditKeychain.read(account: id) }).value else {
-                            return (account, .rejected("Couldn't read the key from the Keychain · paste it again"))
+                        switch await Task.detached(priority: .utility, operation: { CreditKeychain.read(account: id) }).value {
+                        case .key(let key): return (account, await CreditFetcher.fetch(account.service, key: key))
+                        case .missing: return (account, .rejected("Couldn't read the key from the Keychain · paste it again"))
+                        case .busy: return (account, .failed("The Keychain is busy · retrying later"))
                         }
-                        return (account, await CreditFetcher.fetch(account.service, key: key))
                     }
                 }
                 for await (account, result) in group { apply(result, to: account, generation: started[account.id] ?? 0) }
@@ -272,6 +276,7 @@ final class SubscriptionsModel: ObservableObject {
         guard !demo else { return }
         now = Date()
         let views = views
+        pendingRefills.removeAll { $0.keepUntil <= now }
         var alerts = planner.alerts(views, settings: settings) + pendingRefills
         if let digest = planner.digest(views, settings: settings) { alerts.append(digest) }
         cache.ledger.prune(holding: planner.holding(views), now: now)
@@ -340,7 +345,7 @@ final class SubscriptionsModel: ObservableObject {
         // Keys already stored, to spot the same key again without asking ElevenLabs.
         for account in accounts where account.service == .elevenLabs && keys.contains(account.id) {
             let id = account.id
-            if let key = await Task.detached(operation: { CreditKeychain.read(account: id) }).value { seen[key] = id }
+            if case .key(let key) = await Task.detached(operation: { CreditKeychain.read(account: id) }).value { seen[key] = id }
         }
         for item in found {
             if seen[item.key] != nil { duplicates += 1; continue }

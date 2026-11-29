@@ -61,7 +61,12 @@ public enum TimelineCalendar {
         let first = interval.start
         let last = calendar.date(byAdding: .day, value: -1, to: interval.end)!
         let lead = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
-        var day = calendar.date(byAdding: .day, value: -lead, to: first)!
+        let gridStart = calendar.date(byAdding: .day, value: -lead, to: first)!
+        // Each day counted from the grid's start and snapped to its midnight, so a day without one (daylight saving
+        // starting at midnight) doesn't shift every later day.
+        var index = 0
+        func dayAt(_ i: Int) -> Date { calendar.startOfDay(for: calendar.date(byAdding: .day, value: i, to: gridStart)!) }
+        var day = dayAt(0)
         let byDay = Dictionary(grouping: events) { calendar.startOfDay(for: $0.date) }
         let today = calendar.startOfDay(for: now)
         var weeks: [CalendarWeek] = []
@@ -73,7 +78,8 @@ public enum TimelineCalendar {
                 let shown = list.count > maxMarkers ? Array(list.prefix(max(0, maxMarkers - 1))) : list
                 days.append(CalendarDay(date: day, inMonth: calendar.isDate(day, equalTo: first, toGranularity: .month),
                                         isToday: day == today, isPast: day < today, events: list, shown: shown))
-                day = calendar.date(byAdding: .day, value: 1, to: day)!
+                index += 1
+                day = dayAt(index)
             }
             weeks.append(CalendarWeek(days: days, segments: segments(spans, week: days.map(\.date), calendar: calendar)))
         } while day <= last
@@ -86,7 +92,9 @@ public enum TimelineCalendar {
         var lanes: [[ClosedRange<Int>]] = []
         var result: [SpanSegment] = []
         for span in spans.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
-            let startDay = calendar.startOfDay(for: span.start), endDay = calendar.startOfDay(for: span.end)
+            // A span ending exactly at midnight is over before that day starts.
+            let startDay = calendar.startOfDay(for: span.start)
+            let endDay = max(startDay, calendar.startOfDay(for: span.end.addingTimeInterval(-1)))
             guard endDay >= startDay, startDay <= weekEnd, endDay >= weekStart else { continue }
             let from = week.firstIndex(of: max(startDay, weekStart)) ?? 0
             let to = week.firstIndex(of: min(endDay, weekEnd)) ?? 6
@@ -105,11 +113,20 @@ public enum TimelineCalendar {
         events.filter { calendar.isDate($0.date, inSameDayAs: day) }.sorted { $0.date < $1.date }
     }
 
+    /// When an event is over: a day entered by hand (a renewal date) lasts until that day ends.
+    public static func end(of event: TimelineEvent, calendar: Calendar) -> Date {
+        guard event.day != nil else { return event.date }
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: event.date)) ?? event.date
+    }
+    public static func over(_ event: TimelineEvent, now: Date, calendar: Calendar) -> Bool { end(of: event, calendar: calendar) <= now }
+
     /// The next `count` events from now on: the short agenda shown when no day is selected.
-    public static func agenda(_ events: [TimelineEvent], now: Date, count: Int = 5) -> [TimelineEvent] {
-        Array(events.filter { $0.date >= now }.sorted { $0.date < $1.date }.prefix(count))
+    public static func agenda(_ events: [TimelineEvent], now: Date, calendar: Calendar, count: Int = 5) -> [TimelineEvent] {
+        Array(events.filter { !over($0, now: now, calendar: calendar) }.sorted { $0.date < $1.date }.prefix(count))
     }
 
-    /// Within a week from now: shown with the "soon" emphasis.
-    public static func soon(_ date: Date, now: Date) -> Bool { date > now && date.timeIntervalSince(now) < 7 * 86400 }
+    /// Not over and due within a week: shown with the "soon" emphasis.
+    public static func soon(_ event: TimelineEvent, now: Date, calendar: Calendar) -> Bool {
+        !over(event, now: now, calendar: calendar) && event.date.timeIntervalSince(now) < 7 * 86400
+    }
 }

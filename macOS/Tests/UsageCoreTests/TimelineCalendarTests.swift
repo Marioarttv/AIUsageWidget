@@ -91,9 +91,36 @@ final class TimelineCalendarTests: XCTestCase {
     func testAgendaAndSoon() {
         let events = [event("past", now.addingTimeInterval(-3600)), event("a", now.addingTimeInterval(3600)),
                       event("b", now.addingTimeInterval(86400 * 8))] + (1...6).map { event("x\($0)", now.addingTimeInterval(Double($0) * 7200)) }
-        XCTAssertEqual(TimelineCalendar.agenda(events, now: now).map(\.id), ["a", "x1", "x2", "x3", "x4"])
-        XCTAssertTrue(TimelineCalendar.soon(now.addingTimeInterval(86400 * 6.9), now: now))
-        XCTAssertFalse(TimelineCalendar.soon(now.addingTimeInterval(86400 * 7), now: now))
-        XCTAssertFalse(TimelineCalendar.soon(now.addingTimeInterval(-1), now: now))
+        XCTAssertEqual(TimelineCalendar.agenda(events, now: now, calendar: local).map(\.id), ["a", "x1", "x2", "x3", "x4"])
+        XCTAssertTrue(TimelineCalendar.soon(event("s", now.addingTimeInterval(86400 * 6.9)), now: now, calendar: local))
+        XCTAssertFalse(TimelineCalendar.soon(event("s", now.addingTimeInterval(86400 * 7)), now: now, calendar: local))
+        XCTAssertFalse(TimelineCalendar.soon(event("s", now.addingTimeInterval(-1)), now: now, calendar: local))
+        // A renewal day entered by hand stays upcoming until that day is over.
+        var renewal = event("renewal", local.startOfDay(for: now), .renewal); renewal.day = "2026-12-10"
+        XCTAssertEqual(TimelineCalendar.agenda([renewal], now: now, calendar: local).map(\.id), ["renewal"])
+        XCTAssertTrue(TimelineCalendar.soon(renewal, now: now, calendar: local))
+        XCTAssertTrue(TimelineCalendar.over(renewal, now: day(2026, 12, 11), calendar: local))
+    }
+
+    func testDaylightSavingStartingAtMidnight() {
+        // Chile moves its clocks forward at midnight on Sunday 6 Sep 2026: that day starts at 01:00.
+        var chile = Calendar(identifier: .gregorian)
+        chile.timeZone = TimeZone(identifier: "America/Santiago")!
+        chile.firstWeekday = 2
+        let noon = chile.date(from: DateComponents(year: 2026, month: 9, day: 20, hour: 12))!
+        let weeks = TimelineCalendar.month(noon, events: [event("e", noon)], spans: [span("s", noon, noon.addingTimeInterval(86400))],
+                                           now: noon, calendar: chile)
+        let days = weeks.flatMap(\.days)
+        XCTAssertTrue(days.allSatisfy { $0.date == chile.startOfDay(for: $0.date) })
+        XCTAssertEqual(days.filter(\.inMonth).count, 30)
+        XCTAssertEqual(days.first { $0.isToday }?.events.map(\.id), ["e"])
+        let row = weeks.first { $0.days.contains { $0.isToday } }!
+        XCTAssertEqual(row.segments.map { [$0.startColumn, $0.endColumn] }, [[6, 6]], "ends at noon the next day, in the next row")
+    }
+
+    func testSpanEndingAtMidnightStopsTheDayBefore() {
+        let week = (14...20).map { day(2026, 12, $0) }
+        let segments = TimelineCalendar.segments([span("m", day(2026, 12, 15), day(2026, 12, 18))], week: week, calendar: local)
+        XCTAssertEqual(segments.map { [$0.startColumn, $0.endColumn] }, [[1, 3]])
     }
 }

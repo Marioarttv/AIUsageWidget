@@ -61,7 +61,9 @@ if arguments.contains("--check") {
     else { fail("no account \(account) that uses an API key (see --list-credit-accounts)") }
     let input = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
     let key = input.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-    guard !key.contains(" "), !key.contains("="), CreditKeychain.save(key, account: account) else { fail("no key saved") }
+    // A whole .env line (NAME=value) is refused; a key may itself contain "=".
+    guard !key.contains(" "), key.range(of: "^[A-Za-z_][A-Za-z0-9_]*=", options: .regularExpression) == nil,
+          CreditKeychain.save(key, account: account) else { fail("no key saved") }
     print("Key saved for \(account)")
     exit(0)
 } else if let index = arguments.firstIndex(of: "--render-demo") {
