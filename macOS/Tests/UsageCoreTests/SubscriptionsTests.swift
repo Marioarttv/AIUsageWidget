@@ -134,6 +134,37 @@ final class SubscriptionsTests: XCTestCase {
         XCTAssertTrue(off.events.contains { $0.kind == .planEnds && $0.date == self.at(days: 300) })
         XCTAssertFalse(off.events.contains { $0.kind == .renewal })
     }
+    func testYearlyPlanShowsEveryMonthlyRefillOnTheCalendarOnly() throws {
+        let refill = at(days: 20)
+        let renewing = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(
+            reset: unix(days: 20), billing: "annual_period", invoiceAt: unix(days: 300), cents: 24_000)))
+        XCTAssertEqual(renewing.events.filter { $0.kind == .refill }.map(\.date), [refill], "only the next refill warns or exports")
+        let expected = (1...9).map { utc.date(byAdding: .month, value: $0, to: refill)! }
+        XCTAssertEqual(renewing.projected.map(\.date), expected, "monthly until the yearly renewal on day 300")
+        XCTAssertTrue(renewing.projected.allSatisfy { $0.kind == .refill && $0.atRisk == nil })
+        XCTAssertEqual(planner.timeline([renewing]).filter { $0.kind == .refill }.count, 1)
+        XCTAssertEqual(planner.calendarEvents([renewing]).filter { $0.kind == .refill }.count, 10)
+        let off = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(
+            reset: unix(days: 20), billing: "annual_period", cancelAt: unix(days: 100), invoiceAt: unix(days: 100))))
+        XCTAssertEqual(off.projected.map(\.date), (1...2).map { utc.date(byAdding: .month, value: $0, to: refill)! },
+                       "none after renewal is turned off and the plan ends")
+        let monthly = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 20), invoiceAt: unix(days: 20))))
+        XCTAssertTrue(monthly.projected.isEmpty, "a monthly plan refills only if it's paid again")
+    }
+    func testYearlyRefillThatPassedSinceTheReadingMovesOnAMonth() throws {
+        let reading = try snapshot(CreditFixtures.elevenLabs(used: 100_000, limit: 120_000, reset: unix(days: -3),
+                                                             billing: "annual_period", invoiceAt: unix(days: 300), cents: 24_000),
+                                   at: at(days: -10))
+        let v = planner.view(eleven(), snapshot: reading)
+        let next = utc.date(byAdding: .month, value: 1, to: at(days: -3))!
+        XCTAssertEqual(v.lossAt, next); XCTAssertEqual(v.lossWhy, "refills")
+        XCTAssertEqual(v.left, 120_000, "the refill happened, so the credits are back")
+        XCTAssertTrue(v.facts.contains { $0.label == "Monthly refill" && $0.date == next })
+        XCTAssertTrue(v.notes.contains { $0.contains("since the last reading") })
+        let monthly = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(used: 100_000, limit: 120_000,
+                                                                                               reset: unix(days: -3)), at: at(days: -10)))
+        XCTAssertEqual(monthly.left, 20_000, "a monthly plan's refill depends on its payment, so it isn't assumed")
+    }
     func testEndedPlanAndRetiredAccounts() throws {
         let ended = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: -1), cancelAt: unix(days: -1))))
         XCTAssertTrue(ended.ended); XCTAssertTrue(ended.tag.contains("ended"))

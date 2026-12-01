@@ -58,7 +58,7 @@ struct SubscriptionsView: View {
         let views = model.views
         let planner = model.planner
         let needs = planner.needsYou(views, settings: model.settings)
-        let events = planner.timeline(views)
+        let events = planner.calendarEvents(views)
         let tiles = planner.tiles(views)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -527,7 +527,18 @@ private struct AccountEditor: View {
                 }
                 if a.service.readsKey {
                     Section("API key") {
-                        SecureField(model.keys.contains(a.id) ? "Saved in your Keychain · paste to replace" : a.service.keyHint, text: $key)
+                        HStack {
+                            SecureField(model.keys.contains(a.id) ? "Saved in your Keychain · paste to replace" : a.service.keyHint, text: $key)
+                            // Secure fields have no context menu, so this is the other way in besides ⌘V.
+                            Button("Paste") {
+                                if let text = NSPasteboard.general.string(forType: .string) {
+                                    key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                }
+                            }.help("Paste the key from the clipboard")
+                        }
+                        if !key.isEmpty {
+                            Text("Key entered · saved to your Keychain when you click Save").font(.caption).foregroundStyle(.secondary)
+                        }
                         if model.keys.contains(a.id) && !isNew {
                             Button("Remove Key", role: .destructive) { model.removeKey(for: original) }
                         }

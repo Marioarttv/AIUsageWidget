@@ -78,6 +78,8 @@ public struct AccountView {
     public var facts: [AccountFact] = []
     public var notes: [String] = []
     public var events: [TimelineEvent] = []
+    /// Later monthly refills of a yearly plan, for the calendar only: they never warn, count or go to the export.
+    public var projected: [TimelineEvent] = []
     /// Periods drawn as bands on the calendar: an open-to-cancel free period.
     public var spans: [TimelineSpan] = []
     /// The next time unused credits are lost, and how much.
@@ -238,25 +240,48 @@ public struct SubscriptionPlanner {
         let annual = d.annual
         let ended = d.cancelAt.map { $0 <= now } ?? false
         v.ended = ended
-        let left = d.left ?? 0
+        // A yearly plan refills every month until it ends: a refill that passed since the last reading has happened,
+        // so its credits are back to the full plan and the next refill is a month on.
+        var refillAt = d.refillAt
+        var refilledSinceReading: Date?
+        if annual, let reported = d.refillAt, reported <= now, !ended {
+            var step = 0
+            var next = reported
+            while next <= now && step < 13 { step += 1; next = calendar.date(byAdding: .month, value: step, to: reported) ?? .distantFuture }
+            refilledSinceReading = calendar.date(byAdding: .month, value: step - 1, to: reported)
+            refillAt = next > now ? next : nil
+        }
+        let left = refilledSinceReading != nil ? (d.limit ?? 0) : (d.left ?? 0)
         v.left = left; v.limit = d.limit
         if d.cancelAt != nil && !annual { v.style = .ending }
         else if annual { v.style = .yearly }
         else if d.discounted { v.style = .student }
         else { v.style = .monthly }
         let style = a.group == .retired ? PlanStyle.drained : v.style
-        let refillsBeforeEnd = d.refillAt.map { refill in d.cancelAt.map { refill < $0.addingTimeInterval(-60) } ?? true } ?? false
+        let refillsBeforeEnd = refillAt.map { refill in d.cancelAt.map { refill < $0.addingTimeInterval(-60) } ?? true } ?? false
         v.tag = [d.tier, annual ? "yearly" : "monthly", d.discounted && !annual ? "free / discounted" : nil,
                  d.cancelAt.map { _ in ended ? "ended" : annual ? "renewal off" : "cancelled" },
                  d.status.flatMap { $0 == "active" ? nil : $0 }].compactMap { $0 }.joined(separator: " · ")
         let limitText = count(d.limit ?? 0)
 
-        if refillsBeforeEnd, let refill = d.refillAt {
+        if refillsBeforeEnd, let refill = refillAt {
             v.facts.append(AccountFact(label: "Monthly refill", date: refill, detail: "back to \(limitText)"))
             v.events.append(event(a, .refill, refill, "\(name) refills to \(limitText)"
                                   + (annual ? "" : d.discounted ? " · still free" : ""), style,
                                   atRisk: left, unit: unit))
             v.lossAt = refill; v.lossWhy = "refills"
+            // The refills after the next one, up to the plan's end or yearly renewal (a year at most).
+            if annual {
+                let end = (d.cancelAt ?? d.invoiceAt ?? calendar.date(byAdding: .year, value: 1, to: refill) ?? refill).addingTimeInterval(-60)
+                for step in 1...12 {
+                    guard let later = calendar.date(byAdding: .month, value: step, to: refill), later < end else { break }
+                    v.projected.append(event(a, .refill, later, "\(name) refills to \(limitText) · monthly refill of the yearly plan",
+                                             style, unit: unit))
+                }
+            }
+        }
+        if let refilled = refilledSinceReading {
+            v.notes.append("Refilled on \(shortDay(refilled)) since the last reading, so the full \(limitText) is assumed until it's read again.")
         }
         if let cancel = d.cancelAt {
             if annual {
@@ -294,7 +319,7 @@ public struct SubscriptionPlanner {
         if let used = d.voiceSlotsUsed, let limit = d.voiceSlotLimit {
             v.facts.append(AccountFact(label: "Voice slots", date: nil, detail: "\(used) of \(limit) used"))
         }
-        if a.group == .retired && d.cancelAt == nil && refillsBeforeEnd, let refill = d.refillAt {
+        if a.group == .retired && d.cancelAt == nil && refillsBeforeEnd, let refill = refillAt {
             v.notes.append("Not in the payer order, but not cancelled either: it refills to \(limitText) on \(shortDay(refill)).")
         }
         if let notes = a.notes, !notes.isEmpty { v.notes.append(notes) }
@@ -449,6 +474,11 @@ public struct SubscriptionPlanner {
     /// Events from two days ago on, soonest first.
     public func timeline(_ views: [AccountView]) -> [TimelineEvent] {
         views.flatMap(\.events).filter { $0.date > now.addingTimeInterval(-2 * 86400) }.sorted { $0.date < $1.date }
+    }
+
+    /// The timeline plus each yearly plan's later monthly refills, for the Coming Up calendar.
+    public func calendarEvents(_ views: [AccountView]) -> [TimelineEvent] {
+        (timeline(views) + views.flatMap(\.projected).filter { $0.date > now }).sorted { $0.date < $1.date }
     }
 
     /// Every band for the calendar.
