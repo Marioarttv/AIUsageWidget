@@ -14,6 +14,16 @@ struct CreditState {
 private struct CreditCache: Codable {
     var snapshots: [String: CreditSnapshot] = [:]
     var ledger = CreditAlertLedger()
+    /// Events that already happened, for the calendar.
+    var history = EventHistory()
+    init() {}
+    /// Tolerates fields added later, so readings and the alert ledger survive updates.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshots = try c.decodeIfPresent([String: CreditSnapshot].self, forKey: .snapshots) ?? [:]
+        ledger = try c.decodeIfPresent(CreditAlertLedger.self, forKey: .ledger) ?? CreditAlertLedger()
+        history = (try? c.decodeIfPresent(EventHistory.self, forKey: .history)) ?? EventHistory()
+    }
 }
 
 /// The Subscriptions & Credits hub: the user's accounts, their readings, the timeline, and credit notifications.
@@ -56,6 +66,9 @@ final class SubscriptionsModel: ObservableObject {
         usage.$now.sink { [weak self] in self?.now = $0 }.store(in: &cancellables)
         syncLinked()
     }
+
+    /// What already happened, for the calendar.
+    var pastEvents: [TimelineEvent] { cache.history.past }
 
     static var cacheFile: URL { UsageModel.dataDirectory.appendingPathComponent("credits.json") }
     static var exportFile: URL { UsageModel.dataDirectory.appendingPathComponent("subscriptions.json") }
@@ -280,6 +293,7 @@ final class SubscriptionsModel: ObservableObject {
         var alerts = planner.alerts(views, settings: settings) + pendingRefills
         if let digest = planner.digest(views, settings: settings) { alerts.append(digest) }
         cache.ledger.prune(holding: planner.holding(views), now: now)
+        cache.history.record(views.flatMap(\.events), accounts: Set(accounts.map(\.id)), now: now)
         let due = cache.ledger.due(alerts).filter { !sending.contains($0.id) }
         sending.formUnion(due.map(\.id))
         Task {
@@ -417,7 +431,11 @@ final class SubscriptionsModel: ObservableObject {
              "kind": e.kind.rawValue, "title": e.title, "charge": e.charge ?? NSNull(), "atRisk": e.atRisk ?? NSNull(),
              "unit": e.unit ?? NSNull()]
         }
-        let root: [String: Any] = ["version": 1, "updatedAt": date(now), "accounts": accounts, "timeline": timeline,
+        let history: [[String: Any]] = cache.history.past.map { e in
+            ["date": date(e.date), "accountId": e.accountID, "account": e.account, "service": e.service.rawValue,
+             "kind": e.kind.rawValue, "title": e.title, "charge": e.charge ?? NSNull(), "unit": e.unit ?? NSNull()]
+        }
+        let root: [String: Any] = ["version": 1, "updatedAt": date(now), "accounts": accounts, "timeline": timeline, "history": history,
                                    "needsYou": needsYou.map { ["accountId": $0.accountID, "reason": $0.reason.rawValue, "text": $0.text] }]
         guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? data.write(to: Self.exportFile, options: .atomic)

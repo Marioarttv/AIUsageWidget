@@ -476,9 +476,12 @@ public struct SubscriptionPlanner {
         views.flatMap(\.events).filter { $0.date > now.addingTimeInterval(-2 * 86400) }.sorted { $0.date < $1.date }
     }
 
-    /// The timeline plus each yearly plan's later monthly refills, for the Coming Up calendar.
-    public func calendarEvents(_ views: [AccountView]) -> [TimelineEvent] {
-        (timeline(views) + views.flatMap(\.projected).filter { $0.date > now }).sorted { $0.date < $1.date }
+    /// The timeline, each yearly plan's later monthly refills, and what already happened (`past`, from `EventHistory`),
+    /// for the Coming Up calendar.
+    public func calendarEvents(_ views: [AccountView], past: [TimelineEvent] = []) -> [TimelineEvent] {
+        let current = timeline(views) + views.flatMap(\.projected).filter { $0.date > now }
+        let shown = Set(current.map(\.id))
+        return (current + past.filter { !shown.contains($0.id) && $0.date <= now }).sorted { $0.date < $1.date }
     }
 
     /// Every band for the calendar.

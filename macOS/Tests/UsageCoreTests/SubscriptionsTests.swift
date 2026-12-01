@@ -165,6 +165,39 @@ final class SubscriptionsTests: XCTestCase {
                                                                                                reset: unix(days: -3)), at: at(days: -10)))
         XCTAssertEqual(monthly.left, 20_000, "a monthly plan's refill depends on its payment, so it isn't assumed")
     }
+    func testHistoryKeepsEventsThatHappenedAndDropsOnesThatChanged() throws {
+        let a = eleven("A"), b = eleven("B")
+        var history = EventHistory()
+        let first = planner.view(a, snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 1), invoiceAt: unix(days: 1), cents: 2200)))
+        let moved = planner.view(b, snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 1))))
+        XCTAssertTrue(history.record(first.events + moved.events, accounts: ["a", "b"], now: now))
+        XCTAssertTrue(history.past.isEmpty)
+        // Half a day on, B's refill moved to day 5 before it came.
+        let other = planner.view(b, snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 5))))
+        history.record(first.events + other.events, accounts: ["a", "b"], now: at(days: 0.5))
+        XCTAssertTrue(history.past.isEmpty)
+        // Two days on: A refilled and charged, and its reading now shows next month.
+        let later = SubscriptionPlanner(now: at(days: 2), calendar: utc)
+        let next = later.view(a, snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: 31), invoiceAt: unix(days: 31), cents: 2200),
+                                                        at: at(days: 2)))
+        history.record(next.events + other.events, accounts: ["a", "b"], now: at(days: 2))
+        XCTAssertEqual(Set(history.past.map(\.kind)), [.refill, .charge])
+        XCTAssertTrue(history.past.allSatisfy { $0.accountID == "a" && $0.date == self.at(days: 1) && $0.atRisk == nil })
+        XCTAssertEqual(history.past.first { $0.kind == .charge }?.charge, 22)
+        // Shown on the calendar long after the timeline drops them; never twice.
+        let much = SubscriptionPlanner(now: at(days: 20), calendar: utc)
+        XCTAssertFalse(much.timeline([next]).contains { $0.date == self.at(days: 1) })
+        XCTAssertEqual(much.calendarEvents([next], past: history.past).filter { $0.date == self.at(days: 1) }.count, 2)
+        XCTAssertFalse(history.record(next.events + other.events, accounts: ["a", "b"], now: at(days: 2)), "recording again changes nothing")
+        // A deleted account's history goes, and nothing is kept past 400 days.
+        var deleted = history
+        deleted.record([], accounts: ["b"], now: at(days: 2))
+        XCTAssertTrue(deleted.past.isEmpty)
+        history.record([], accounts: ["a", "b"], now: at(days: 402))
+        XCTAssertFalse(history.past.contains { $0.date == self.at(days: 1) })
+        XCTAssertEqual(history.past.map { "\($0.accountID) \($0.kind) \(Int($0.date.timeIntervalSince(self.now) / 86400))" },
+                       ["b refill 5", "a charge 31", "a refill 31"], "what was coming at the last check has passed too")
+    }
     func testEndedPlanAndRetiredAccounts() throws {
         let ended = planner.view(eleven(), snapshot: try snapshot(CreditFixtures.elevenLabs(reset: unix(days: -1), cancelAt: unix(days: -1))))
         XCTAssertTrue(ended.ended); XCTAssertTrue(ended.tag.contains("ended"))
