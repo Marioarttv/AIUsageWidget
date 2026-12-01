@@ -58,7 +58,7 @@ struct SubscriptionsView: View {
         let views = model.views
         let planner = model.planner
         let needs = planner.needsYou(views, settings: model.settings)
-        let events = planner.calendarEvents(views)
+        let events = planner.calendarEvents(views, past: model.pastEvents)
         let tiles = planner.tiles(views)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
