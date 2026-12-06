@@ -159,6 +159,23 @@ final class SubscriptionsModel: ObservableObject {
     }
     func isLinked(_ account: CreditAccount) -> Bool { [.claude, .codex, .antigravity].contains(account.service) }
 
+    func reportedPlanDate(for account: CreditAccount) -> Date? {
+        guard let source = source(of: account) else { return nil }
+        return usage?.reportedPlanDate(source)
+    }
+
+    func codexPlanOverride(for account: CreditAccount) -> String {
+        guard account.service == .codex, let source = source(of: account) else { return "" }
+        return usage?.codexPlanOverride(for: source) ?? ""
+    }
+
+    func setCodexPlanOverride(_ plan: String, for account: CreditAccount) {
+        guard account.service == .codex, let source = source(of: account) else { return }
+        let value = plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        usage?.setCodexPlanOverride(value.isEmpty ? nil : value, for: source)
+        changed()
+    }
+
     /// The renewal date, shared with the usage card for linked accounts so both always agree.
     func plan(of account: CreditAccount) -> (ManualPlanDate?, reported: Bool) {
         guard isLinked(account) else { return (account.plan, false) }
@@ -169,11 +186,14 @@ final class SubscriptionsModel: ObservableObject {
     }
     func setPlan(_ plan: ManualPlanDate?, for account: CreditAccount) {
         if isLinked(account) {
-            if let usage, let source = source(of: account) { usage.setPlanDate(source, plan) }
-            changed()
+            guard let usage, let source = source(of: account) else { return }
+            usage.setPlanDate(source, plan)
         } else {
-            var a = account; a.plan = plan; save(a)
+            guard let index = accounts.firstIndex(where: { $0.id == account.id }) else { return }
+            accounts[index].plan = plan
+            saveAccounts()
         }
+        evaluate()
     }
 
     private func snapshot(of account: CreditAccount) -> CreditSnapshot? {
@@ -184,7 +204,7 @@ final class SubscriptionsModel: ObservableObject {
                 ? CreditSnapshot(updatedAt: now, error: "This ChatGPT sign-in isn't tracked") : nil
         }
         var s = CreditSnapshot(updatedAt: reading.updatedAt)
-        s.tier = reading.plan?.capitalized
+        s.tier = usage.codexPlanOverride(for: source) ?? reading.plan?.capitalized
         if let credits = reading.credits, credits.hasCredits, !credits.unlimited, let balance = credits.balance {
             s.balances = [CreditBalance(unit: "credits", amount: balance, isMoney: false)]
         }

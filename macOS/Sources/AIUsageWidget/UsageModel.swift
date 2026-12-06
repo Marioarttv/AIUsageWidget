@@ -85,6 +85,7 @@ final class UsageModel: ObservableObject {
     @Published var message: String?
     /// How many things in Subscriptions & Credits need the user; shown as a dot in the menu bar and the panel.
     @Published var subscriptionsNeedYou = 0
+    @Published private var codexPlanOverrides = UserDefaults.standard.dictionary(forKey: "codexPlanOverrides") as? [String: String] ?? [:]
     var onOpenSubscriptions: (() -> Void)?
     /// After each refresh, so credit accounts can follow the same loop.
     var onRefreshed: (() -> Void)?
@@ -202,6 +203,18 @@ final class UsageModel: ObservableObject {
     /// The paid-period end recorded in a ChatGPT sign-in.
     func reportedPlanDate(_ source: UsageSource) -> Date? {
         codexAccounts.first(where: { $0.source == source })?.paidUntil
+    }
+
+    func codexPlanOverride(for source: UsageSource) -> String? {
+        guard let id = codexAccounts.first(where: { $0.source == source })?.accountID else { return nil }
+        return codexPlanOverrides[CreditParser.identity(id)]
+    }
+
+    func setCodexPlanOverride(_ plan: String?, for source: UsageSource) {
+        guard let id = codexAccounts.first(where: { $0.source == source })?.accountID else { return }
+        codexPlanOverrides[CreditParser.identity(id)] = plan
+        UserDefaults.standard.set(codexPlanOverrides, forKey: "codexPlanOverrides")
+        onUpdate?()
     }
     /// Offers to add a date where none is known, except for free ChatGPT plans, which don't renew.
     func canAddPlanDate(_ source: UsageSource) -> Bool {

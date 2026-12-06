@@ -54,6 +54,7 @@ enum CreditFormat {
 struct SubscriptionsView: View {
     @ObservedObject var model: SubscriptionsModel
     @State private var editing: CreditAccount?
+    @State private var editingDate: CreditAccount?
     var body: some View {
         let views = model.views
         let planner = model.planner
@@ -89,7 +90,8 @@ struct SubscriptionsView: View {
                         Text(group.title).font(.headline).padding(.top, 4)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                             ForEach(members, id: \.account.id) { v in
-                                AccountCard(model: model, view: v, now: model.now) { editing = v.account }
+                                AccountCard(model: model, view: v, now: model.now,
+                                            editDate: { editingDate = v.account }, edit: { editing = v.account })
                             }
                         }
                     }
@@ -101,6 +103,9 @@ struct SubscriptionsView: View {
         .frame(minWidth: 560, minHeight: 480)
         .sheet(item: $editing) { account in
             AccountEditor(model: model, original: account) { editing = nil }
+        }
+        .sheet(item: $editingDate) { account in
+            ChangePlanDateSheet(account: account, model: model)
         }
     }
 
@@ -359,6 +364,7 @@ private struct AccountCard: View {
     @ObservedObject var model: SubscriptionsModel
     let view: AccountView
     let now: Date
+    let editDate: () -> Void
     let edit: () -> Void
     var body: some View {
         let a = view.account
@@ -412,6 +418,10 @@ private struct AccountCard: View {
             HStack(spacing: 10) {
                 Text(updated(state)).font(.caption2).foregroundStyle(.tertiary)
                 Spacer()
+                if a.kind == .limitPlan || !a.service.readsKey {
+                    Button(model.plan(of: a).0 == nil ? "Set Date" : "Change Date", action: editDate)
+                        .font(.caption)
+                }
                 if a.service.readsKey && model.keys.contains(a.id) {
                     Button { model.refresh(manual: true, only: a.id) } label: { Image(systemName: "arrow.clockwise") }
                         .disabled(state.refreshing).help("Refresh this account")
@@ -484,6 +494,7 @@ private struct AccountEditor: View {
     let done: () -> Void
     @State private var a: CreditAccount
     @State private var key = ""
+    @State private var codexPlan: String
     @State private var hasPlan: Bool
     @State private var plan: ManualPlanDate
     @State private var hasWindow: Bool
@@ -495,6 +506,7 @@ private struct AccountEditor: View {
     init(model: SubscriptionsModel, original: CreditAccount, done: @escaping () -> Void) {
         self.model = model; self.original = original; self.done = done
         _a = State(initialValue: original)
+        _codexPlan = State(initialValue: model.codexPlanOverride(for: original))
         let current = model.plan(of: original).0
         _hasPlan = State(initialValue: current != nil)
         _plan = State(initialValue: current ?? ManualPlanDate(date: Calendar.current.startOfDay(for: Date()), cycle: .monthly))
@@ -515,6 +527,10 @@ private struct AccountEditor: View {
             Form {
                 Section {
                     TextField("Name", text: $a.label)
+                    if a.service == .codex, model.source(of: a) != nil {
+                        TextField("ChatGPT plan", text: $codexPlan, prompt: Text("Automatic"))
+                            .help("Enter a plan such as Pro, or clear this field to use the plan ChatGPT reports.")
+                    }
                     Picker("Shown under", selection: $a.group) {
                         ForEach(AccountGroup.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -625,6 +641,9 @@ private struct AccountEditor: View {
         if !hasExpiry { account.balanceExpires = nil }
         if !linked { account.plan = hasPlan ? plan : nil }
         model.save(account)
+        if codexPlan != model.codexPlanOverride(for: original) {
+            model.setCodexPlanOverride(codexPlan, for: account)
+        }
         // A linked account's date lives with its usage card; ChatGPT's reported date stays unless changed here.
         if linked, (hasPlan ? plan : nil) != model.plan(of: original).0 { model.setPlan(hasPlan ? plan : nil, for: account) }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
