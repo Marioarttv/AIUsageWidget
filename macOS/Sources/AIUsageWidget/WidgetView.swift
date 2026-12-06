@@ -136,6 +136,7 @@ struct WidgetView: View {
             ForEach(model.sources) { source in
                 if source != model.sources.first { Divider().overlay(Color.white.opacity(0.05)) }
                 ProviderView(provider: source.provider, account: model.accountName(source),
+                             plan: model.codexPlanOverride(for: source) ?? model.services[source.id]?.snapshot?.plan,
                              state: model.services[source.id] ?? ServiceState(), now: model.now, staleAfter: model.staleAfter) {
                     PlanDateSection(model: model, source: source)
                 }
@@ -146,7 +147,7 @@ struct WidgetView: View {
 
     private func accountTitle(_ account: CodexAccount) -> String {
         var parts = [account.name]
-        if let plan = account.plan { parts.append(plan.capitalized) }
+        if let plan = model.codexPlanOverride(for: account.source) ?? account.plan { parts.append(plan.capitalized) }
         switch account.origin {
         case .main: parts.append("Main sign-in")
         case .router: parts.append("Subscription Router")
@@ -180,6 +181,7 @@ private struct ProviderView<PlanDate: View>: View {
     let provider: ProviderID
     /// The signed-in email for ChatGPT/Codex accounts, so several subscriptions can be told apart.
     let account: String?
+    let plan: String?
     let state: ServiceState
     let now: Date
     let staleAfter: TimeInterval
@@ -216,7 +218,7 @@ private struct ProviderView<PlanDate: View>: View {
                         .help(account)
                 }
                 Spacer(minLength: 4)
-                if let plan = state.snapshot?.plan { Text(plan.capitalized).font(.system(size: 10)).foregroundStyle(.secondary).layoutPriority(1) }
+                if let plan { Text(plan.capitalized).font(.system(size: 10)).foregroundStyle(.secondary).layoutPriority(1) }
             }
             if let primary {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
